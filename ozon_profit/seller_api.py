@@ -305,6 +305,9 @@ def clean_finance(item,expected_day,types):
             payload['posting']['delivery_schema']=posting.get('delivery_schema')
             for product in posting.get('products',[]):
                 clean={'sku':product.get('sku')}
+                if product.get('quantity') is not None:
+                    if not isinstance(product['quantity'],int) or isinstance(product['quantity'],bool):raise ValueError('Некорректное количество')
+                    clean['quantity']=product['quantity']
                 commission=product.get('commission')
                 if commission:
                     # These are explanatory components; do NOT sum them with total_amount.

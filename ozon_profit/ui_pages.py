@@ -27,7 +27,8 @@ def ensure_profit(db):
     if not get_setting(db,'api_last_success'):return
     a=get_setting(db,'api_start');b=get_setting(db,'api_end')
     if not a or not b:return
-    if get_setting(db,'api_profit_last_success')==get_setting(db,'api_last_success') and get_setting(db,'api_profit_enabled')=='1' and get_setting(db,'ads_classification_version')=='english-ads-v1' and not calculate(db,a,b)['stale_api']:return
+    decoder_current=b<'2026-12-01' or get_setting(db,'api_projection_version')=='dec-2026-v1'
+    if decoder_current and get_setting(db,'api_profit_last_success')==get_setting(db,'api_last_success') and get_setting(db,'api_profit_enabled')=='1' and get_setting(db,'ads_classification_version')=='english-ads-v1' and not calculate(db,a,b)['stale_api']:return
     from .api_ledger import promote
     try:promote(db,a,b,tax_base=get_setting(db,'tax_base','sales'),enable=True)
     except ValueError as exc:
@@ -113,6 +114,7 @@ def overview(db):
     comparison_note=f'Сравнение с {prior_start:%d.%m.%Y} — {prior_end:%d.%m.%Y}'
     st.caption(comparison_note+('' if prior_known else ' · нет полных данных для сравнения'))
     st.caption(f'{start:%d.%m.%Y} — {end:%d.%m.%Y} · Предварительный расчёт')
+    if str(end)>='2026-12-01':st.caption('С 1 декабря пересчёт стоимости услуг показан отдельно от прежних баллов за скидки. Налог — предварительный расчёт по выбранной вами базе; новые правила налогового учёта автоматически не назначаются.')
     from .ordered_units import summary as ordered_summary,product_counts,DATE_NOTE
     ordered=ordered_summary(db,start,end)
     quantity_known=current_known and not result['net_mode']

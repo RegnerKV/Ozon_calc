@@ -2,7 +2,7 @@
 from .core import KINDS,ZERO,money
 
 
-CHARGES={KINDS[k] for k in ('commission','logistics','service','service_refund','logistics_refund')}
+CHARGES={KINDS[k] for k in ('commission','logistics','service','service_refund','service_recalculation','logistics_refund')}
 COINVEST={KINDS[k] for k in ('points','points_reversal','partner')}
 
 

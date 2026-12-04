@@ -92,6 +92,7 @@ KINDS = {
     'points_reversal': 'Сторно баллов за скидки',
     'partner': 'Программы партнёров',
     'service_refund': 'Возврат удержаний / услуг Ozon',
+    'service_recalculation': 'Пересчёт стоимости услуг Ozon',
     'advertising_refund': 'Возврат расходов на рекламу',
     'logistics_refund': 'Возврат расходов на логистику',
     'adjustment': 'Корректировка',
@@ -212,7 +213,7 @@ def calculate(db, start, end):
         totals['revenue'] += revenue
         totals['costs'] += cost
         totals['tax'] += tax
-        if row['kind'] in ('commission','logistics','advertising','service','service_refund','advertising_refund','logistics_refund') or (row['kind']=='adjustment' and amount<0):
+        if row['kind'] in ('commission','logistics','advertising','service','service_refund','service_recalculation','advertising_refund','logistics_refund') or (row['kind']=='adjustment' and amount<0):
             totals['expenses'] -= amount
         details.append(dict(day=row['day'], order_no=row['order_no'], sku=row['sku'], name=row['name'], kind=KINDS[row['kind']], quantity=qty, amount=amount, cost=cost, tax=tax, profit=amount-cost-tax, issue=issue))
     # Negative tax from returns cannot create a withdrawal reserve credit.

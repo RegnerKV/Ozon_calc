@@ -11,7 +11,7 @@ def _fee_field(row):
     kind=row['kind']
     if kind=='commission' or (kind=='service_refund' and row['id'].startswith('api-ledger:') and row['id'].endswith(':commission')):return 'commission'
     if kind in ('logistics','logistics_refund'):return 'logistics'
-    if kind in ('service','service_refund'):return 'services'
+    if kind in ('service','service_refund','service_recalculation'):return 'services'
     return None
 
 

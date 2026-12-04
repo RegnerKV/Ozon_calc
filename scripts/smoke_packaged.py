@@ -158,6 +158,31 @@ def main():
             assert page.get_by_test_id('stException').count()==0
             browser.close()
     finally:stop(process)
+    # A separate December database exercises the new API projection in the .exe.
+    sys.path.insert(0,str(ROOT/'tests'))
+    from test_december_finance import stage,fixture
+    source=stage([fixture()])
+    december=Path(tempfile.mkdtemp(prefix='ozon-december-'))
+    db=connect(december/'profit.db');source.backup(db);source.close()
+    set_setting(db,'api_on_start','0');set_setting(db,'api_interval','0');db.close()
+    dec_env=dict(env,OZON_PROFIT_DATA_DIR=str(december))
+    process,url=launch(exe,dec_env)
+    try:
+        with sync_playwright() as p:
+            browser=p.chromium.launch();page=browser.new_page()
+            page.goto(url)
+            expect(page.get_by_role('heading',name='Ваша прибыль — на одном экране')).to_be_visible(timeout=90000)
+            page.get_by_role('combobox',name=re.compile(r'Период$')).click()
+            page.get_by_text('Свои даты',exact=True).click()
+            expect(page.locator('.st-key-kpi_sold_units [data-testid="stMetricValue"]')).to_have_text('1 шт.')
+            expect(page.locator('.st-key-kpi_revenue [data-testid="stMetricValue"]')).to_have_text('780,95 ₽')
+            expect(page.locator('.st-key-kpi_profit [data-testid="stMetricValue"]')).to_have_text('801,86 ₽')
+            expect(page.locator('table.ozon-expenses').get_by_text('Пересчёт стоимости услуг Ozon',exact=True)).to_be_visible()
+            assert page.get_by_test_id('stException').count()==0
+            page.screenshot(path=str(ROOT/'windows-december.png'),full_page=True)
+            browser.close()
+    finally:stop(process)
+    print('Bundled December API components: revenue, units, profit and service recalculation verified.')
     print('Bundled app: all four screens, DPAPI credential reload, single instance and plan persistence verified.')
 
 if __name__=='__main__':

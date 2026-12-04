@@ -40,6 +40,34 @@ def _fee_kind(amount,label):
     return 'service' if amount<=0 else 'service_refund'
 
 
+DECEMBER_CHANGE='2026-12-01'
+
+
+def _december_sale(commission,item,available,event_count):
+    gross=_value(commission,'sale_amount');bonus=_value(commission,'bonus');partner=_value(commission,'coinvestment')
+    price=abs(_value(commission,'sale_price'))
+    if not price:raise ValueError('Для декабрьского начисления нужна фактическая цена покупателя. Обновите данные API.')
+    quantity=item.get('quantity')
+    if quantity is not None:
+        if not isinstance(quantity,int) or isinstance(quantity,bool) or quantity==0:
+            raise ValueError('Некорректное количество товара в начислении')
+        known=abs(money(quantity))
+    elif gross>0 and available>0 and event_count==1:known=available
+    else:known=None
+    candidates=[]
+    for sale,new in ((gross-bonus-partner,False),(gross-partner,True)):
+        qty=abs(sale/price)
+        if sale*gross<=0 or qty<=0 or qty!=qty.to_integral_value():continue
+        if known is not None and qty!=known:continue
+        if quantity is None and available>0 and qty>available:continue
+        candidates.append((sale,qty,new))
+    # No bonus means the two representations are identical.
+    if bonus==0 and candidates:return candidates[0]
+    if len(candidates)!=1:
+        raise ValueError('Не удалось однозначно сопоставить декабрьскую продажу с ценой покупателя и количеством. Обновите данные API.')
+    return candidates[0]
+
+
 def project(db,start,end):
     start,end=str(start),str(end)
     date.fromisoformat(start);date.fromisoformat(end)
@@ -60,6 +88,7 @@ def project(db,start,end):
         for item in payload.get('items',[]):
             if _value(item.get('commission',{}),'sale_amount')>0:sale_events[(posting,str(item.get('sku')))]+=1
     sold=defaultdict(lambda:ZERO);ordered={}
+    explicit_sales=set();derived_sales=set()
     for raw in records:
         payload=json.loads(raw['payload']);order=payload.get('posting',{}).get('posting_number','')
         category=payload.get('operation_type');actual=money(raw['amount']);net+=actual
@@ -88,21 +117,28 @@ def project(db,start,end):
                     # by-day sale_amount includes the two reimbursements. Split
                     # buyer realization out once; this also preserves tax choices.
                     sale=gross-bonus-partner if gross else ZERO
+                    new_components=False;reported_qty=None
+                    if gross and raw['day']>=DECEMBER_CHANGE:
+                        sale,reported_qty,new_components=_december_sale(commission,item,available,sale_events[(order,sku)])
                     if gross*sale<0:raise ValueError('Возмещения меняют знак реализации; нужна проверка начисления')
                     if gross:
                         if not article:raise ValueError('Не найден артикул: загрузите отправления или исходные отчёты с сопоставлением SKU')
                         price=_value(commission,'sale_price');seller_price=_value(commission,'seller_price');qty=ZERO
-                        if seller_price and abs(gross/seller_price)==abs(gross/seller_price).to_integral_value():qty=abs(gross/seller_price)
+                        if reported_qty is not None:qty=reported_qty
+                        elif seller_price and abs(gross/seller_price)==abs(gross/seller_price).to_integral_value():qty=abs(gross/seller_price)
                         elif price and abs(sale/price)==abs(sale/price).to_integral_value():qty=abs(sale/price)
                         elif gross>0 and available>0 and sale_events[(order,sku)]==1:qty=available
                         if qty<=0:raise ValueError('Не определено количество проданных/возвращённых единиц')
+                        explicit=reported_qty is not None and item.get('quantity') is not None
+                        if gross>0:(explicit_sales if explicit else derived_sales).add((order,article))
                         if available>0:
                             ordered[(order,article)]=available
                             if gross>0:sold[(order,article)]+=qty
-                            elif qty>available:raise ValueError('Возвращено больше количества в отправлении')
-                        elif sale_events[(order,sku)]>1:raise ValueError('Повторные продажи без состава отправления требуют проверки')
+                            elif qty>available and not explicit:raise ValueError('Возвращено больше количества в отправлении')
+                        elif sale_events[(order,sku)]>1 and not explicit:raise ValueError('Повторные продажи без состава отправления требуют проверки')
                         emit(f'{index}:sale','sale' if gross>0 else 'return',sale,article,name,qty)
-                    emit(f'{index}:points','points' if bonus>=0 else 'points_reversal',bonus,article,name)
+                    emit(f'{index}:recalculation' if new_components else f'{index}:points',
+                        'service_recalculation' if new_components else 'points' if bonus>=0 else 'points_reversal',bonus,article,name)
                     emit(f'{index}:partner','partner',partner,article,name)
                     if commission:
                         # Reported final commission is a fee, not a container from
@@ -134,6 +170,7 @@ def project(db,start,end):
         except ValueError as exc:
             issues.append(f'{raw["day"]}, {raw["id"]}: {exc}')
     for (order,article),quantity in sold.items():
+        if (order,article) in explicit_sales and (order,article) not in derived_sales:continue
         earlier=sum((money(r[0]) for r in db.execute("SELECT qty FROM operations WHERE order_no=? AND sku=? AND kind='sale' AND NOT(day BETWEEN ? AND ?)",(order,article,start,end))),ZERO)
         if quantity+earlier>ordered[(order,article)]:issues.append(f'Отправление {order}: количество продаж превышает состав заказа, возможна повторная выручка/корректировка.')
     encoded=json.dumps({'model':'gross-v2','start':start,'end':end,'rows':rows},sort_keys=True,ensure_ascii=False).encode()
@@ -180,7 +217,7 @@ def promote(db,start,end,tax_base=None,enable=False):
             if old:db.execute('INSERT INTO ledger_backups(period_start,period_end,operations) VALUES(?,?,?)',(str(start),str(end),json.dumps(old,ensure_ascii=False)))
             _replace(db,projection)
         db.executemany('INSERT OR REPLACE INTO settings VALUES(?,?)',[
-            ('ledger_mode','detail'),('api_profit_last_success',get_setting(db,'api_last_success')),
+            ('api_projection_version','dec-2026-v1'),('ledger_mode','detail'),('api_profit_last_success',get_setting(db,'api_last_success')),
             ('api_profit_error',''),('ads_classification_version','english-ads-v1'),('report_start',str(start)),('report_end',str(end)),
         ])
         if tax_base:db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('tax_base',tax_base))
