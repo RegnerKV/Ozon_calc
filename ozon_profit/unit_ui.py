@@ -29,7 +29,7 @@ OPTIONS=dict(AC=['Склады','Сортировочные центры','Пу�
     DJ=['Ежедневные выплаты','На следующей неделе','Через 1 неделю','Через 2 недели','Стандартный график'],DK=['Ozon Банк','Другой банк'],DU=['Доход','Доход - расход'],DV=['Доход','Доход - расход'])
 
 
-def examples():return json.loads((Path(__file__).with_name('unit_data')/'examples.json').read_text())
+def examples():return json.loads((Path(__file__).with_name('unit_data')/'examples.json').read_text(encoding='utf-8'))
 
 
 def defaults():return {**DEFAULTS,'weights':dict(reference()['weights']),'fbo_clusters':[],'fbs_clusters':[],'closed':[]}
