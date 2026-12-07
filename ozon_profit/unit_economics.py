@@ -136,9 +136,9 @@ def calculate(data,mode='Всего'):
         elif row is not None and row[idx+band] is not None:
             rate=dec(row[idx+band])+(adjustment if col=='L' else ZERO)
             if count and r['commission_rows'][data.get('C'),data.get('D')]>108:expanded.add('Комиссия: использована категория после строки 108 исходного файла.')
-        elif count==0 or col=='K':rate=ZERO
+        elif count==0 or col=='K':rate=None
         else:raise UnitError('Не найдена комиссия по категории и типу товара. Укажите её вручную.')
-        if not 0<=rate<=1:raise UnitError('Итоговая комиссия должна быть от 0 до 100%.')
+        if rate is not None and not 0<=rate<=1:raise UnitError('Итоговая комиссия должна быть от 0 до 100%.')
         out[col]=rate
     penalty_rates={'0–2%':(0,0),'2,1–5%':(.01,.02),'5,1–10%':(.02,.04),'10,1–20%':(.04,.08),'Больше 20%':(.08,.08)}
     for key,pct_key,index,cap in [('BB','AZ',0,2000),('BC','BA',1,4000)]:
@@ -184,7 +184,9 @@ def calculate(data,mode='Всего'):
     storage_share=pct('CN');days=n('CO')
     if storage_share and data.get('CL') not in storage:raise UnitError('Выберите категорию хранения.')
     out['CM']=D(storage.get(data.get('CL'),'0'));out['CP']=-up(volume)*up(storage_share*q)*out['CM']*days/divisor
-    out['CS']=-abs(out['W']*out['J']);out['CT']=-abs(out['X']*out['L']);out['CU']=-abs(out['CS']+out['CT'])/divisor
+    out['CS']=-abs(out['W']*out['J']) if fbo_orders else ZERO
+    out['CT']=-abs(out['X']*out['L']) if fbs_orders else ZERO
+    out['CU']=-abs(out['CS']+out['CT'])/divisor
     out['CY']=-abs(q*price*pct('CX'))/divisor
     out['DC']=-abs(sold*price*(1-coinvest)*pct('DB'))/divisor
     out['DG']=-abs(out['Z']*pct('DF'))

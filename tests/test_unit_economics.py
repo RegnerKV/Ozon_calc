@@ -80,8 +80,11 @@ def test_price_priority_and_commission_bands_and_manual_rate():
     row=reference()['commission_index'][data['C'],data['D']]
     for price,band in [(100,0),(D('100.01'),1),(300,1),(D('300.01'),2)]:
         data['N']=price;assert calculate(data)['values']['J']==D(str(row[3+band]))
-    data.update(C='new category',D='new type',J=.18,L=.19)
-    assert calculate(data)['values']['J']==D('.18')
+    data.update(C='new category',D='new type',J=.18,L=None)
+    v=calculate(data)['values']
+    assert v['J']==D('.18')
+    assert v['K'] is None and v['L'] is None  # Unknown informational/unused rates stay absent.
+    assert v['CT']==0  # No FBS orders: its commission amount is known to be zero.
 
 
 def test_unused_scheme_buyout_may_be_empty_and_zero_sales_have_no_margin():

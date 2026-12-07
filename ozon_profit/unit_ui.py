@@ -56,7 +56,7 @@ def export(data,result):
         if key in reference()['headers'] and value is not None:
             sheet.append([reference()['headers'][key],float(value) if not isinstance(value,(str,bool)) else value])
     sheet2=book.create_sheet('Маршруты');sheet2.append(['Схема','Откуда','Куда','Заказы','Возвраты','Доставка','Обратно'])
-    for row in result['routes']:sheet2.append(list(row.values()))
+    for row in result['routes']:sheet2.append([row[k] for k in ('scheme','origin','destination','orders','returns')]+[float(row[k]) for k in ('forward','reverse')])
     assumptions=book.create_sheet('Параметры')
     assumptions.append(['Плановый расчёт по снимку тарифов из шаблона, не фактические начисления API'])
     for note in result.get('expanded_reference',[]):assumptions.append([note])
@@ -133,7 +133,7 @@ def page(db):
     with st.expander('Кластеры отгрузки и распределение заказов'):
         for key,label in [('fbo_clusters','Где размещаем FBO'),('fbs_clusters','Откуда отгружаем FBS'),('closed','Закрытые кластеры доставки')]:
             data[key]=st.multiselect(label,ref['clusters'],default=source.get(key,[]),key=prefix+key)
-        st.caption('Доли вводятся в процентах. Для открытых кластеров калькулятор нормирует их сумму и распределяет целые штуки накопительным округлением, как шаблон.')
+        st.caption('Начальные доли — пример из шаблона, не история вашего магазина. Задайте свои проценты. Для открытых кластеров калькулятор нормирует их сумму и распределяет целые штуки накопительным округлением, как шаблон.')
         frame=pd.DataFrame([{'Кластер':name,'Доля, %':float(source.get('weights',{}).get(name,0) or 0)*100} for name in ref['clusters']])
         edited=st.data_editor(frame,hide_index=True,disabled=['Кластер'],column_config={'Доля, %':st.column_config.NumberColumn(min_value=0,max_value=100)},key=prefix+'weights')
         data['weights']={row['Кластер']:row['Доля, %']/100 if row['Доля, %'] is not None else None for row in edited.to_dict('records')}
