@@ -1,7 +1,7 @@
 """Editable UNIT calculator with complete reference tables and persisted drafts."""
-import copy,json
+import copy
+from datetime import date
 from io import BytesIO
-from pathlib import Path
 import pandas as pd
 import streamlit as st
 from . import unit_store as store
@@ -9,30 +9,7 @@ from .unit_economics import calculate,reference,UnitError
 from .presentation import cash,units
 from .kpi import metric
 
-GROUPS=[
- ('Товар и цена',['B','C','D','E','F','I','M','N','P','Q','R','T','U','J','L']),
- ('Поставка FBO и кросс-докинг',['AB','AC','G','H','AJ','AF','AH']),
- ('Отгрузка и возвраты FBS',['AV','AW','AX','AZ','BA','BD','BE']),
- ('Переупаковка и утилизация',['BU','BX','CB','CC','CH']),
- ('Хранение',['CL','CN','CO']),
- ('Реклама, прочие расходы и выплаты',['CX','DB','DF','DJ','DK']),
- ('Налог и НДС — плановые предположения',['DU','DV','DW','DX','DY'])]
-PERCENTS=set('I R T U J L AJ AZ BA BX CC CH CN CX DB DF DW DX DY'.split())
-BOOLS={'AF','AH','AW'}
-DEFAULTS=dict(R=1,T=None,U=None,I=0,G=None,H=None,AJ=1,AF=False,AH=False,AW=False,AZ=0,BA=0,
-    BX=0,CB=25,CC=0,CH=0,CL='Обычные',CN=0,CO=0,CX=0,DB=.015,DF=0,DJ='Стандартный график',DK='Ozon Банк',DU='Доход',DV='Доход',DX=0,DY=0,BD='FBO')
-OPTIONS=dict(AC=['Склады','Сортировочные центры','Пункты выдачи заказов (ПВЗ)','Пункты приёма заказов (ППЗ)','Отгрузка курьеру Ozon*'],
-    AV=['0-6 часов','6,5–7 часов','7,5–8 часов','8,5–9 часов','9,5–10 часов','10,5–11 часов','11,5–12 часов','12,5–13 часов','13,5–14 часов','14,5–15 часов','15,5–16 часов','16,5–17 часов','17,5 часов и более'],
-    AX=['0–2%','2,1–5%','5,1–10%','10,1–20%','Больше 20%'],BD=['FBO','FBS'],
-    BE=['Самоприемка СЦ','СЦ','ППЗ и ПВЗ','ППЗ УТК Садовод, Люблино, Фуд Сити в Москве','ППЗ Горбушка'],
-    BU=['Пакет','Коробка XS','Коробка S','Коробка M','Коробка L','Коробка XL'],CL=['Обычные','КГТ','Пожароопасные','Шины'],
-    DJ=['Ежедневные выплаты','На следующей неделе','Через 1 неделю','Через 2 недели','Стандартный график'],DK=['Ozon Банк','Другой банк'],DU=['Доход','Доход - расход'],DV=['Доход','Доход - расход'])
-
-
-def examples():return json.loads((Path(__file__).with_name('unit_data')/'examples.json').read_text(encoding='utf-8'))
-
-
-def defaults():return {**DEFAULTS,'weights':dict(reference()['weights']),'fbo_clusters':[],'fbs_clusters':[],'closed':[]}
+from .unit_inputs import GROUPS,PERCENTS,BOOLS,OPTIONS,defaults,examples,DEFAULTS
 
 
 def compare_examples():
@@ -77,6 +54,16 @@ def page(db):
         st.session_state['unit_selected']=st.session_state.pop('_unit_select_next')
     status=st.empty()
     if '_unit_saved' in st.session_state:status.success(st.session_state.pop('_unit_saved'))
+    scope=st.radio('Применять себестоимость',['С выбранной даты','Ко всей истории товара'],horizontal=True,key='unit_cost_scope')
+    since=st.date_input('Себестоимость из юнит-экономики действует с',store.today(),key='unit_cost_since',format='DD.MM.YYYY',disabled=scope=='Ко всей истории товара')
+    if scope=='Ко всей истории товара':since=date.min
+    st.caption('При сохранении себестоимость автоматически обновляется в «Товарах» по артикулу. С выбранной даты заменяются и более поздние записи стоимости; история до неё сохраняется. «Ко всей истории» пересчитает стоимость во всех периодах. Пустая себестоимость не изменяет текущую стоимость товара.')
+    from .unit_bulk_ui import excel_panel,table_page
+    excel_panel(db,since)
+    view=st.radio('Добавление и просмотр',['Один товар','Таблица товаров'],horizontal=True,key='unit_view')
+    if view=='Таблица товаров':
+        table_page(db,since)
+        return
     with st.expander('Сверка с исходным шаблоном'):
         st.caption('Используются все строки справочников комиссий и логистики. В Excel часть формул ограничивала диапазоны. Сравнение ниже относится к трём сохранённым примерам файла; ваши товары рассчитываются заново по полным таблицам.')
         if st.button('Сверить примеры шаблона',key='unit_compare'):
@@ -101,6 +88,7 @@ def page(db):
     source=by_id[selected]['data'] if selected is not None else st.session_state.get('_unit_draft',defaults())
     prefix='unit_edit_'+str(selected)+'_'+str(st.session_state.get('_unit_token',0))+'_'
     data=copy.deepcopy(source);data.pop('expected',None)
+    data['name']=st.text_input('Название товара (необязательно)',value=source.get('name',''),key=prefix+'name')
     mode=st.selectbox('Показывать расчёт',['Всего','На заказ','На продажу'],key='unit_mode')
     st.caption('Цены, доли и налоговые ставки — ваши плановые предположения. Пустое значение не означает ноль. Сохраните изменения перед переключением товара. Выручка здесь считается по предельной цене согласно шаблону; «Баллы Ozon» — расчётная разница цен, не фактические декабрьские начисления. ROI — прибыль / себестоимость выкупов; это отдельный показатель от ROMI в «Обзоре».')
     ref=reference()
@@ -134,20 +122,20 @@ def page(db):
         for key,label in [('fbo_clusters','Где размещаем FBO'),('fbs_clusters','Откуда отгружаем FBS'),('closed','Закрытые кластеры доставки')]:
             data[key]=st.multiselect(label,ref['clusters'],default=source.get(key,[]),key=prefix+key)
         st.caption('Начальные доли — пример из шаблона, не история вашего магазина. Задайте свои проценты. Для открытых кластеров калькулятор нормирует их сумму и распределяет целые штуки накопительным округлением, как шаблон.')
-        frame=pd.DataFrame([{'Кластер':name,'Доля, %':float(source.get('weights',{}).get(name,0) or 0)*100} for name in ref['clusters']])
+        frame=pd.DataFrame([{'Кластер':name,'Доля, %':float(source.get('weights',{}).get(name,0))*100 if source.get('weights',{}).get(name,0) is not None else None} for name in ref['clusters']])
         edited=st.data_editor(frame,hide_index=True,disabled=['Кластер'],column_config={'Доля, %':st.column_config.NumberColumn(min_value=0,max_value=100)},key=prefix+'weights')
-        data['weights']={row['Кластер']:row['Доля, %']/100 if row['Доля, %'] is not None else None for row in edited.to_dict('records')}
+        data['weights']={row['Кластер']:row['Доля, %']/100 if not pd.isna(row['Доля, %']) else None for row in edited.to_dict('records')}
     a,b,c=st.columns(3)
     if a.button('Сохранить товар',key='unit_save',type='primary'):
         try:
-            identifier=store.save(db,data,selected)
+            identifier=store.save(db,data,selected,since)
             st.session_state['_unit_select_next']=identifier
             st.session_state['_unit_saved']='Сохранён сценарий №'+str(identifier)
             st.rerun()
         except ValueError as exc:st.error(str(exc))
     if b.button('Сохранить копию',key='unit_copy'):
         try:
-            identifier=store.save(db,data)
+            identifier=store.save(db,data,since=since)
             st.session_state['_unit_select_next']=identifier
             st.session_state['_unit_saved']='Сохранена копия №'+str(identifier)
             st.rerun()

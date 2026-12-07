@@ -118,16 +118,20 @@ def test_income_expense_minimum_tax_and_vat_deduction():
 
 
 def test_scenario_roundtrip_edit_copy_delete_isolated_from_actual_ledger(tmp_path):
-    path=tmp_path/'unit.db';db=sqlite3.connect(path)
-    db.execute('CREATE TABLE operations (id TEXT,amount TEXT)');db.execute("INSERT INTO operations VALUES('a','123.45')");db.commit()
+    from ozon_profit.core import connect,import_operations
+    path=tmp_path/'unit.db';db=connect(path)
+    import_operations(db,b'unit-store-fixture','synthetic.xlsx',[dict(id='a',day='2026-12-01',kind='service',amount='-123.45')])
+    before=[tuple(r) for r in db.execute('SELECT * FROM operations')]
+    tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     data=examples()[0];data.pop('expected');identifier=unit_store.save(db,data)
     data['B']='new article';unit_store.save(db,data,identifier)
     copy_id=unit_store.save(db,data);assert copy_id!=identifier
     db.close();db=sqlite3.connect(path)
     rows=unit_store.list_scenarios(db);assert len(rows)==2
     assert rows[0]['sku']=='new article' and calculate(rows[0]['data'])['values']['EE']>0
-    assert db.execute('SELECT * FROM operations').fetchall()==[('a','123.45')]
-    assert {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}=={'operations','unit_scenarios','sqlite_sequence'}
+    assert [tuple(r) for r in db.execute('SELECT * FROM operations')]==before
+    assert db.execute('SELECT amount FROM costs WHERE sku=?',('new article',)).fetchone()[0]=='860.0'
+    assert {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}==tables|{'unit_scenarios','sqlite_sequence'}
     unit_store.remove(db,identifier)
     with pytest.raises(ValueError,match='удалён'):unit_store.save(db,data,identifier)
     assert len(unit_store.list_scenarios(db))==1

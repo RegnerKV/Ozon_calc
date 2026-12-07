@@ -147,6 +147,37 @@ def main():
             page.get_by_role('button',name='Сохранить товар',exact=True).click()
             expect(page.get_by_text('Сохранён сценарий №1',exact=True)).to_be_visible()
             page.screenshot(path=str(ROOT/'windows-unit.png'),full_page=True)
+            # Download the app's template, fill two rows and import through the EXE.
+            from io import BytesIO
+            from openpyxl import load_workbook
+            from ozon_profit import unit_io
+            from ozon_profit.unit_inputs import examples as unit_examples
+            excel=page.get_by_test_id('stExpander').filter(has_text='Excel: шаблон, загрузка и выгрузка')
+            excel.locator('summary').click()
+            with page.expect_download() as downloaded:
+                page.get_by_role('button',name='Скачать Excel-шаблон',exact=True).click()
+            template_path=temp/'unit-template.xlsx';downloaded.value.save_as(template_path)
+            book=load_workbook(template_path);sheet=book['Товары'];names=unit_io.columns()
+            for index,data in enumerate(unit_examples()[:2],2):
+                data.update(B='unit-bulk-'+str(index),P=index*11.11)
+                row=unit_io.to_row(data)
+                for column,name in enumerate(names,1):sheet.cell(index,column).value=row.get(name)
+            import_path=temp/'unit-filled.xlsx';book.save(import_path)
+            excel.locator('input[type="file"]').set_input_files(import_path)
+            expect(page.get_by_text(re.compile(r'^К загрузке: 2 товаров'))).to_be_visible()
+            page.get_by_role('button',name='Загрузить товары из Excel',exact=True).click()
+            expect(page.get_by_text('Сохранено товаров / сценариев: 2. Указанная себестоимость обновлена в «Товарах».',exact=True)).to_be_visible()
+            # Reimport updates the same articles instead of duplicating them.
+            page.get_by_role('button',name='Загрузить товары из Excel',exact=True).click()
+            page.get_by_test_id('stRadio').filter(has_text='Добавление и просмотр').get_by_text('Таблица товаров',exact=True).click()
+            expect(page.get_by_role('heading',name='Юнит-экономика по всем товарам',exact=True)).to_be_visible()
+            with page.expect_download() as downloaded:
+                page.get_by_role('button',name='Выгрузить юнит-экономику в Excel',exact=True).click()
+            export_path=temp/'unit-all.xlsx';downloaded.value.save_as(export_path)
+            output=load_workbook(export_path,data_only=True)
+            assert output['Товары'].max_row==4 and output['Результаты'].max_row==4
+            assert {output['Товары'].cell(i,2).value for i in range(2,5)}=={'unit-demo','unit-bulk-2','unit-bulk-3'}
+            page.screenshot(path=str(ROOT/'windows-unit-table.png'),full_page=True)
             sidebar.get_by_text('Настройки',exact=True).click()
             expect(page.get_by_text('Подключён · ключ сохранён и подхватывается автоматически',exact=True)).to_be_visible()
             page.screenshot(path=str(ROOT/'windows-smoke.png'),full_page=True)
@@ -154,7 +185,9 @@ def main():
             browser.close()
     finally:stop(process)
     db=connect(path)
-    assert db.execute('SELECT count(*) FROM costs').fetchone()[0]==1
+    assert db.execute('SELECT count(DISTINCT sku) FROM costs').fetchone()[0]==4
+    assert db.execute('SELECT count(*) FROM unit_scenarios').fetchone()[0]==3
+    assert db.execute("SELECT amount FROM costs WHERE sku='unit-bulk-2' ORDER BY since DESC").fetchone()[0]=='22.22'
     assert db.execute('SELECT payload FROM sales_plans WHERE id=1').fetchone()
     assert db.execute('SELECT sku FROM unit_scenarios WHERE id=1').fetchone()[0]=='unit-demo'
     db.close()
@@ -206,7 +239,7 @@ def main():
             browser.close()
     finally:stop(process)
     print('Bundled December API components: revenue, units, profit and service recalculation verified.')
-    print('Bundled app: all five screens, DPAPI credential reload, single instance and plan and unit scenario persistence verified.')
+    print('Bundled app: all five screens, DPAPI credential reload, single instance and plan and unit scenario persistence, Excel roundtrip and article cost synchronization verified.')
 
 if __name__=='__main__':
     try:
