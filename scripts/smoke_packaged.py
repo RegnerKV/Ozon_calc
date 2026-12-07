@@ -136,6 +136,17 @@ def main():
             expect(page.get_by_text('18 382,75 ₽',exact=True)).to_be_visible()
             expect(page.get_by_text('Продвижение за заказы',exact=True)).to_be_visible()
             expect(page.get_by_role('heading',name='Полный расчёт прибыли',exact=True)).to_be_visible()
+            sidebar.get_by_text('Юнит-экономика',exact=True).click()
+            expect(page.get_by_role('heading',name='Юнит-экономика',exact=True)).to_be_visible()
+            expect(page.locator('.st-key-kpi_unit_profit')).to_have_count(0)
+            page.get_by_role('button',name='Открыть пример шаблона',exact=True).click()
+            expect(page.locator('.st-key-kpi_unit_profit [data-testid="stMetricValue"]')).to_have_text('296 830,73 ₽')
+            expect(page.locator('.st-key-kpi_unit_roi [data-testid="stMetricValue"]')).to_have_text('53,10 %')
+            article=page.get_by_role('textbox',name='Артикул (вписываем вручную)',exact=True)
+            article.fill('unit-demo');article.press('Enter')
+            page.get_by_role('button',name='Сохранить товар',exact=True).click()
+            expect(page.get_by_text('Сохранён сценарий №1',exact=True)).to_be_visible()
+            page.screenshot(path=str(ROOT/'windows-unit.png'),full_page=True)
             sidebar.get_by_text('Настройки',exact=True).click()
             expect(page.get_by_text('Подключён · ключ сохранён и подхватывается автоматически',exact=True)).to_be_visible()
             page.screenshot(path=str(ROOT/'windows-smoke.png'),full_page=True)
@@ -145,6 +156,7 @@ def main():
     db=connect(path)
     assert db.execute('SELECT count(*) FROM costs').fetchone()[0]==1
     assert db.execute('SELECT payload FROM sales_plans WHERE id=1').fetchone()
+    assert db.execute('SELECT sku FROM unit_scenarios WHERE id=1').fetchone()[0]=='unit-demo'
     db.close()
     process,url=launch(exe,env)
     try:
@@ -155,6 +167,16 @@ def main():
             page.get_by_test_id('stSidebar').get_by_text('План продаж',exact=True).click()
             expect(page.get_by_text('Прогноз чистой прибыли',exact=True)).to_be_visible()
             expect(page.get_by_label('Бюджет рекламы с оплатой за клик на весь период, ₽',exact=True)).to_have_value(re.compile(r'^500(?:\.0+)?$'))
+            page.get_by_test_id('stSidebar').get_by_text('Юнит-экономика',exact=True).click()
+            page.get_by_role('combobox',name='Сохранённый товар / сценарий',exact=True).click()
+            page.get_by_role('option',name='unit-demo · №1',exact=True).click()
+            expect(page.get_by_role('textbox',name='Артикул (вписываем вручную)',exact=True)).to_have_value('unit-demo')
+            expect(page.locator('.st-key-kpi_unit_profit [data-testid="stMetricValue"]')).to_have_text('296 830,73 ₽')
+            # Clearing a required saved value must remove the old result.
+            tax=page.get_by_label('Налоговая ставка · %',exact=True)
+            page.get_by_test_id('stExpander').filter(has_text='Налог и НДС — плановые предположения').locator('summary').click()
+            tax.fill('');tax.press('Enter')
+            expect(page.locator('.st-key-kpi_unit_profit')).to_have_count(0)
             assert page.get_by_test_id('stException').count()==0
             browser.close()
     finally:stop(process)
@@ -183,13 +205,13 @@ def main():
             browser.close()
     finally:stop(process)
     print('Bundled December API components: revenue, units, profit and service recalculation verified.')
-    print('Bundled app: all four screens, DPAPI credential reload, single instance and plan persistence verified.')
+    print('Bundled app: all five screens, DPAPI credential reload, single instance and plan and unit scenario persistence verified.')
 
 if __name__=='__main__':
     try:
         main()
         summary=os.environ.get('GITHUB_STEP_SUMMARY')
-        if summary:Path(summary).write_text('## Windows packaged app verified\n\nAll four screens, DPAPI reload, single instance, and persisted sales plan passed. Synthetic data only.\n',encoding='utf-8')
+        if summary:Path(summary).write_text('## Windows packaged app verified\n\nAll five screens, DPAPI reload, single instance, and persisted sales plan and unit scenario passed. Synthetic data only.\n',encoding='utf-8')
     except Exception:
         summary=os.environ.get('GITHUB_STEP_SUMMARY')
         if summary:Path(summary).write_text('## Windows packaged app failed\n\n```text\n'+traceback.format_exc()+'\n```\n',encoding='utf-8')

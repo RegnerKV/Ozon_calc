@@ -92,7 +92,7 @@ def test_ui_keeps_rc3_navigation_and_missing_expenses(tmp_path,monkeypatch):
     monkeypatch.setenv('OZON_PROFIT_DATA_DIR',str(tmp_path))
     db=connect();ads.save(db,ads.diagnostic_snapshot(snapshot()));db.close()
     app=AppTest.from_file('app.py',default_timeout=20).run()
-    assert app.sidebar.radio[0].options==['Обзор','Товары','План продаж','Настройки']
+    assert app.sidebar.radio[0].options==['Обзор','Товары','План продаж','Юнит-экономика','Настройки']
     app.selectbox(key='overview_period').set_value('Свои даты').run()
     from datetime import date
     app.date_input(key='period_start').set_value(date(2026,10,1))
