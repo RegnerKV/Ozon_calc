@@ -7,6 +7,7 @@ def start(tmp_path,monkeypatch):
     monkeypatch.setenv('OZON_PROFIT_DATA_DIR',str(tmp_path))
     app=AppTest.from_file('app.py',default_timeout=30).run()
     app.sidebar.radio[0].set_value('Юнит-экономика').run()
+    app.toggle(key='unit_detailed').set_value(True).run()
     assert not app.exception
     return app
 

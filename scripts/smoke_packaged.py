@@ -54,6 +54,37 @@ def stop(process):
     except subprocess.TimeoutExpired:process.kill();process.wait()
 
 
+def verify_compact(page,temp):
+    from openpyxl import load_workbook
+    sidebar=page.get_by_test_id('stSidebar')
+    sidebar.get_by_text('Юнит-экономика',exact=True).click()
+    expect(page.get_by_role('heading',name='Юнит-экономика',exact=True)).to_be_visible()
+    panel=page.get_by_test_id('stExpander').filter(has_text='Excel: загрузить или скачать')
+    panel.locator('summary').click()
+    with page.expect_download() as downloaded:
+        page.get_by_role('button',name='Скачать простой шаблон',exact=True).click()
+    target=temp/'simple-template.xlsx';downloaded.value.save_as(target)
+    book=load_workbook(target);sheet=book['Товары']
+    assert sheet.max_column==4
+    assert [c.value for c in sheet[1]]==['Артикул','Предельная цена, ₽','Соинвест, %','Себестоимость, ₽']
+    for i,values in enumerate([['demo',1000,50,100],['new-simple',200,25,50],[None,None,None,62]],2):
+        for j,value in enumerate(values,1):sheet.cell(i,j).value=value
+    filled=temp/'simple-filled.xlsx';book.save(filled)
+    panel.locator('input[type="file"]').set_input_files(filled)
+    expect(page.get_by_text('Есть строки без артикула: 1. Они не будут записаны. Дополните их отдельно; остальные товары можно сохранить.',exact=True)).to_be_visible()
+    page.get_by_role('button',name='Сохранить 2 товаров из файла',exact=True).click()
+    expect(page.get_by_text('Сохранено товаров: 2. Себестоимость обновлена с выбранной даты. Без артикула осталось строк: 1.',exact=True)).to_be_visible()
+    sidebar.get_by_text('План / факт',exact=True).click()
+    expect(page.get_by_role('heading',name='План / факт юнит-экономики',exact=True)).to_be_visible()
+    with page.expect_download() as downloaded:
+        page.get_by_role('button',name='Скачать сравнение Excel',exact=True).click()
+    output=temp/'comparison.xlsx';downloaded.value.save_as(output)
+    comparison=load_workbook(output,data_only=True)['План и факт']
+    assert comparison['B3'].value==500 and comparison['C3'].value==780.95
+    assert page.get_by_test_id('stException').count()==0
+    page.screenshot(path=str(ROOT/'windows-unit-comparison.png'),full_page=True)
+
+
 def main():
     exe=ROOT/'dist'/'OzonProfit'/'OzonProfit.exe'
     temp=Path(tempfile.mkdtemp(prefix='ozon-packaged-'))
@@ -138,6 +169,7 @@ def main():
             expect(page.get_by_role('heading',name='Полный расчёт прибыли',exact=True)).to_be_visible()
             sidebar.get_by_text('Юнит-экономика',exact=True).click()
             expect(page.get_by_role('heading',name='Юнит-экономика',exact=True)).to_be_visible()
+            page.get_by_text('Подробный калькулятор',exact=True).click()
             expect(page.locator('.st-key-kpi_unit_profit')).to_have_count(0)
             page.get_by_role('button',name='Открыть пример шаблона',exact=True).click()
             expect(page.locator('.st-key-kpi_unit_profit [data-testid="stMetricValue"]')).to_have_text('296 830,73 ₽')
@@ -202,6 +234,7 @@ def main():
             expect(page.get_by_label('Бюджет рекламы с оплатой за клик на весь период, ₽',exact=True)).to_have_value(re.compile(r'^500(?:\.0+)?$'))
             page.get_by_test_id('stSidebar').get_by_text('Юнит-экономика',exact=True).click()
             expect(page.get_by_role('heading',name='Юнит-экономика',exact=True)).to_be_visible()
+            page.get_by_text('Подробный калькулятор',exact=True).click()
             page.get_by_test_id('stSelectbox').filter(has_text='Сохранённый товар / сценарий').locator('[data-baseweb="select"]').click()
             page.get_by_role('option',name='unit-demo · №1',exact=True).click()
             expect(page.get_by_role('textbox',name='Артикул (вписываем вручную)',exact=True)).to_have_value('unit-demo')
@@ -236,16 +269,17 @@ def main():
             expect(page.locator('table.ozon-expenses').get_by_text('Пересчёт стоимости услуг Ozon',exact=True)).to_be_visible()
             assert page.get_by_test_id('stException').count()==0
             page.screenshot(path=str(ROOT/'windows-december.png'),full_page=True)
+            verify_compact(page,temp)
             browser.close()
     finally:stop(process)
     print('Bundled December API components: revenue, units, profit and service recalculation verified.')
-    print('Bundled app: all five screens, DPAPI credential reload, single instance and plan and unit scenario persistence, Excel roundtrip and article cost synchronization verified.')
+    print('Bundled app: all six screens, DPAPI credential reload, single instance and plan and unit scenario persistence, Excel roundtrip and article cost synchronization verified.')
 
 if __name__=='__main__':
     try:
         main()
         summary=os.environ.get('GITHUB_STEP_SUMMARY')
-        if summary:Path(summary).write_text('## Windows packaged app verified\n\nAll five screens, DPAPI reload, single instance, and persisted sales plan and unit scenario passed. Synthetic data only.\n',encoding='utf-8')
+        if summary:Path(summary).write_text('## Windows packaged app verified\n\nAll six screens, DPAPI reload, single instance, and persisted sales plan and unit scenario passed. Synthetic data only.\n',encoding='utf-8')
     except Exception:
         summary=os.environ.get('GITHUB_STEP_SUMMARY')
         if summary:Path(summary).write_text('## Windows packaged app failed\n\n```text\n'+traceback.format_exc()+'\n```\n',encoding='utf-8')

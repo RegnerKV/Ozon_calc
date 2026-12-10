@@ -51,7 +51,7 @@ def refresh(db):
             catalog=client.full_catalog()
             with db:
                 for p in catalog:
-                    db.execute('INSERT INTO products VALUES(?,?) ON CONFLICT(sku) DO NOTHING',(p['offer_id'],p['name']))
+                    db.execute('INSERT INTO products VALUES(?,?) ON CONFLICT(sku) DO UPDATE SET name=CASE WHEN products.name=products.sku THEN excluded.name ELSE products.name END',(p['offer_id'],p['name']))
                     for sku in p['skus']:db.execute('INSERT OR REPLACE INTO product_links VALUES(?,?)',(sku,p['offer_id']))
                 db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('catalog_date',str(today())))
             apply_library(db)

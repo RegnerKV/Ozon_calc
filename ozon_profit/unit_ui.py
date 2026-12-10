@@ -46,7 +46,7 @@ def export(data,result):
     buf=BytesIO();book.save(buf);return buf.getvalue()
 
 
-def page(db):
+def legacy_page(db):
     st.header('Юнит-экономика')
     st.caption('Плановый калькулятор по шаблону Заряжай × TabLab 1.2 от 04.12. Тарифы — снимок из предоставленного файла; их актуальность проверяйте перед планированием. Редактируемые ставки не обновляются из API автоматически.')
     records=store.list_scenarios(db);by_id={row['id']:row for row in records}
@@ -164,3 +164,11 @@ def page(db):
         st.dataframe(pd.DataFrame(result['routes']),hide_index=True,width='stretch')
         st.dataframe(pd.DataFrame([{'Ячейка шаблона':key,'Показатель':ref['headers'].get(key,key),'Значение':float(value) if value is not None else None} for key,value in v.items()]),hide_index=True,width='stretch')
     st.download_button('Скачать расчёт Excel',export(data,result),file_name='unit-economics.xlsx',mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',key='unit_export')
+
+
+def page(db):
+    if st.toggle('Подробный калькулятор',value=False,key='unit_detailed'):
+        legacy_page(db)
+    else:
+        from .unit_compact_ui import page as compact_page
+        compact_page(db)
