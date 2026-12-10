@@ -144,8 +144,9 @@ def verify_compact(page,temp):
     page.get_by_test_id('stRadio').filter(has_text='Формат работы').get_by_text('Таблица товаров',exact=True).click()
     expect(page.get_by_role('button',name='Сохранить планы товаров',exact=True)).to_be_visible()
     assert page.get_by_test_id('stException').count()==0
-    expect(page.locator('.st-key-plan_bulk_results')).to_be_visible(timeout=30000)
-    page.locator('.st-key-plan_bulk_results').scroll_into_view_if_needed()
+    expect(page.get_by_role('heading',name='Плановые показатели',exact=True)).to_be_visible(timeout=30000)
+    expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
+    page.get_by_test_id('stDataFrame').last.scroll_into_view_if_needed()
     page.screenshot(path=str(ROOT/'windows-unit-table.png'),full_page=True)
     sidebar.get_by_text('План / факт',exact=True).click()
     expect(page.get_by_role('heading',name='План / факт юнит-экономики',exact=True)).to_be_visible()
