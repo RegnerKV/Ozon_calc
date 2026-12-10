@@ -1,33 +1,35 @@
-"""Four manual inputs; existing 84-column and external multi-item formats remain readable."""
+"""Exact multi-item input schema; older formats stay import-compatible."""
 from io import BytesIO
 from zipfile import ZipFile,BadZipFile
-from openpyxl import Workbook,load_workbook
+from openpyxl import load_workbook
 from . import unit_io
 from .unit_economics import dec
-from .unit_simple import MANUAL,buyer_price,parameters
+from .unit_simple import MANUAL,buyer_price
 
-HEADERS=list(MANUAL.values())
+from . import unit_multi as multi
+from pathlib import Path
+from functools import lru_cache
+import gzip
+
+HEADERS=multi.headers()
+
+
+@lru_cache(maxsize=1)
+def _source_template():
+    return gzip.decompress((Path(__file__).with_name('unit_data')/'multi_template.xlsx.gz').read_bytes())
 
 
 def template(records=()):
-    book=Workbook();sheet=book.active;sheet.title='Товары';sheet.append(HEADERS)
-    for record in records:
-        data=parameters(record.get('data',record))
-        sheet.append([data.get('B'),data.get('N'),float(dec(data['I'])*100) if data.get('I') is not None else None,data.get('P')])
-    if not records:
-        for _ in range(50):sheet.append([None]*4)
-    for row in sheet.iter_rows(min_row=2):row[0].number_format='@'
-    help_sheet=book.create_sheet('Как заполнить');help_sheet.append(['Поле','Описание'])
-    for row in [
-        ['Артикул','Точный артикул продавца из Ozon. Название дашборд подставит из каталога.'],
-        ['Предельная цена, ₽','Ваша плановая цена до соинвеста.'],
-        ['Соинвест, %','Вводите 50 для 50%. Цена покупателя вычисляется автоматически: предельная × (1 − соинвест / 100).'],
-        ['Себестоимость, ₽','Ваша стоимость одной штуки. Пустое поле не обнуляет текущую стоимость товара.'],
-        ['Автоматически','Исторические комиссии и расходы берутся из загруженных данных Ozon по артикулу; в плане это оценка по выбранной истории, не обещание будущего тарифа.'],
-        ['Если нет данных','Пустые поля сохраняются как отсутствующие. Для новых товаров без истории дополнительные плановые расходы можно задать в дашборде.'],
-        ['Сохранение','После загрузки выберите дату действия себестоимости. Обновление выполняется по артикулу.'],
-    ]:help_sheet.append(row)
-    return unit_io._finish(book)
+    book=load_workbook(BytesIO(_source_template()))
+    sheet=book['Шаблон']
+    for index,record in enumerate(records,2):
+        data=record.get('data',record);row=multi.to_row(data)
+        for column,header in enumerate(HEADERS,1):
+            cell=sheet.cell(index,column);value=row.get(header)
+            cell.value=value
+            if isinstance(value,str):cell.data_type='s'
+        sheet.cell(index,1).number_format='@'
+    output=BytesIO();book.save(output);return output.getvalue()
 
 
 def scan(content):
@@ -46,12 +48,12 @@ def scan(content):
         headers=[str(c.value or '').strip() for c in next(sheet.iter_rows(max_row=1))]
         if headers.count('Артикул')!=1:raise ValueError('Должен быть один столбец «Артикул».')
         legacy='Себестоимость, ₽/шт.' in headers
-        external='Схема' in headers and 'Предельная цена, ₽' in headers
+        external=(name=='Шаблон' or 'Схема' in headers) and 'Предельная цена, ₽' in headers
         recognized=[h for h in headers if h in HEADERS or h in unit_io.columns()]
         if len(recognized)!=len(set(recognized)):raise ValueError('Повторяющиеся заголовки столбцов.')
         items=[];orphans=[];errors=[]
         for line,(source,cache) in enumerate(zip(sheet.iter_rows(min_row=2),cached[name].iter_rows(min_row=2)),2):
-            row={};percent={unit_io.label(k) for k in unit_io.PERCENTS}|{'Соинвест, %','Выкуп, %','ДРР на заказ, %'}|{unit_io.weight_label(c) for c in unit_io.reference()['clusters']}
+            row={};percent={unit_io.label(k) for k in unit_io.PERCENTS}|multi.PERCENT|{unit_io.weight_label(c) for c in unit_io.reference()['clusters']}
             for h,c,v in zip(headers,source,cache):
                 value=v.value if c.data_type=='f' else c.value
                 if c.data_type=='f' and value is None:errors.append(f'Строка {line}, {h}: у формулы нет сохранённого значения.')
@@ -77,9 +79,7 @@ def scan(content):
                         data[key]=None if unit_io.blank(value) else float(dec(str(value).strip().rstrip('%'))/(100 if key=='I' else 1))
                     if row.get('Название товара'):data['name']=str(row['Название товара'])
                     if external:
-                        data['_source_inputs']={k:v for k,v in row.items() if v is not None}
-                        if not unit_io.blank(row.get('Выкуп, %')):data['_unit_buyout']=float(dec(row['Выкуп, %'])/100)
-                        if not unit_io.blank(row.get('ДРР на заказ, %')):data['_unit_ad_order_pct']=float(dec(row['ДРР на заказ, %'])/100)
+                        data=multi.from_row(row,data)
                 if len(data['B'])>120:raise ValueError('Артикул длиннее 120 символов.')
                 if data.get('P') is not None and dec(data['P'])<0:raise ValueError('Себестоимость не может быть отрицательной.')
                 buyer_price(data)
@@ -94,7 +94,14 @@ def scan(content):
 
 
 def orphan_file(rows):
-    book=Workbook();sheet=book.active;sheet.title='Товары'
-    headers=list(dict.fromkeys(k for row in rows for k in row));sheet.append(headers)
-    for row in rows:sheet.append([row.get(k) for k in headers])
-    return unit_io._finish(book)
+    records=[]
+    for row in rows:
+        data={}
+        for key,label in MANUAL.items():
+            value=row.get(label)
+            if key=='P' and value is None:value=row.get('Себестоимость, ₽/шт.')
+            if key=='I' and value is None:value=row.get('% соинвестирования · %')
+            data[key]=None if unit_io.blank(value) else float(dec(value)/100) if key=='I' else value
+        if 'Схема' in row:data['_source_inputs']={k:row.get(k) for k in HEADERS}
+        records.append({'data':data})
+    return template(records)

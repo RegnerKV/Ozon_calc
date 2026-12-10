@@ -7,7 +7,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 from ozon_profit.core import connect,save_cost,set_setting,import_operations,calculate
 from ozon_profit.seller_api import init_tables
-from ozon_profit import unit_simple as plan,unit_simple_io as files,unit_store as store
+from ozon_profit import unit_simple as plan,unit_simple_io as files,unit_store as store,unit_multi as multi
 from ozon_profit.unit_actual import report
 from ozon_profit.unit_compare_ui import comparison
 from test_december_finance import stage,fixture
@@ -17,10 +17,16 @@ def bytes_book(b):
     out=BytesIO();b.save(out);return out.getvalue()
 
 
-def test_minimal_template_only_requests_four_manual_inputs_and_roundtrips():
-    b=load_workbook(BytesIO(files.template()))
-    assert [c.value for c in b['Товары'][1]]==['Артикул','Предельная цена, ₽','Соинвест, %','Себестоимость, ₽']
-    b['Товары'].append(['=ARTICLE',1000,50,123.45]);b['Товары'].cell(b['Товары'].max_row,1).data_type='s'
+def put_row(sheet,line,data):
+    for i,name in enumerate(files.HEADERS,1):
+        cell=sheet.cell(line,i);cell.value=data.get(name)
+        if isinstance(cell.value,str):cell.data_type='s'
+
+
+def test_source_template_roundtrips_literal_article_and_core_parameters():
+    b=load_workbook(BytesIO(files.template()));sheet=b['Шаблон']
+    assert [c.value for c in sheet[1]]==multi.headers() and sheet.max_column==36
+    put_row(sheet,2,{'Артикул':'=ARTICLE','Предельная цена, ₽':1000,'Соинвест, %':50,'Себестоимость, ₽':123.45})
     scan=files.scan(bytes_book(b));assert not scan['orphans']
     data=scan['items'][0][1];assert data['B']=='=ARTICLE'
     assert plan.buyer_price(data)==500 and data['P']==123.45
@@ -28,12 +34,13 @@ def test_minimal_template_only_requests_four_manual_inputs_and_roundtrips():
 
 
 def test_orphan_cost_is_preserved_and_valid_rows_can_be_reviewed():
-    b=load_workbook(BytesIO(files.template()))
-    s=b['Товары'];s.append(['known',1000,50,229]);s.append([None,None,None,62])
+    b=load_workbook(BytesIO(files.template()));s=b['Шаблон']
+    put_row(s,2,{'Артикул':'known','Предельная цена, ₽':1000,'Соинвест, %':50,'Себестоимость, ₽':229})
+    put_row(s,3,{'Себестоимость, ₽':62})
     result=files.scan(bytes_book(b));assert len(result['items'])==1
     assert result['orphans'][0]['Себестоимость, ₽']==62
     restored=load_workbook(BytesIO(files.orphan_file(result['orphans'])))
-    assert restored['Товары'].max_row==2
+    assert restored['Шаблон']['E2'].value==62 and restored['Шаблон']['A2'].value is None
     db=connect(':memory:');store.save_many(db,result['items'],'2026-12-10')
     assert db.execute('SELECT count(*) FROM costs').fetchone()[0]==1
     assert db.execute('SELECT amount FROM costs').fetchone()[0]=='229.0'
@@ -49,9 +56,10 @@ def test_external_template_accepts_core_values_and_preserves_other_inputs():
     assert data['_source_inputs']['Остаток, шт.']==99
 
 
-@pytest.mark.parametrize('which,value',[(1,-1),(2,100),(2,-1),(3,-1)])
+@pytest.mark.parametrize('which,value',[('Предельная цена, ₽',-1),('Соинвест, %',100),('Соинвест, %',-1),('Себестоимость, ₽',-1)])
 def test_bad_manual_inputs_block_import(which,value):
-    b=load_workbook(BytesIO(files.template()));s=b['Товары'];row=['sku',1000,50,100];row[which]=value;s.append(row)
+    b=load_workbook(BytesIO(files.template()));row={'Артикул':'sku','Предельная цена, ₽':1000,'Соинвест, %':50,'Себестоимость, ₽':100};row[which]=value
+    put_row(b['Шаблон'],2,row)
     with pytest.raises(ValueError):files.scan(bytes_book(b))
 
 
@@ -147,15 +155,17 @@ def test_missing_history_no_fabricated_profit_but_manual_assumptions_are_possibl
     assert plan.evaluate(d)['values']['profit']==D('37.8')
 
 
-def test_simple_ui_uses_four_fields_calculates_buyer_and_upserts_not_duplicates(tmp_path,monkeypatch):
+def test_source_ui_calculates_buyer_and_upserts_not_duplicates(tmp_path,monkeypatch):
     monkeypatch.setenv('OZON_PROFIT_DATA_DIR',str(tmp_path))
     app=AppTest.from_file('app.py',default_timeout=30).run()
     app.sidebar.radio[0].set_value('Юнит-экономика').run()
-    assert app.toggle(key='unit_detailed').value is False
+    assert not app.toggle
+    assert len(app.text_input)==1 and len(app.number_input)==30
+    assert {w.label for w in app.selectbox if w.label in multi.choices()}==set(multi.choices())
     app.text_input(key='simple_None_0_B').set_value('NEW')
     app.number_input(key='simple_None_0_N').set_value(1000)
     app.number_input(key='simple_None_0_I').set_value(50)
-    app.number_input(key='simple_None_0_P').set_value(123)
+    app.number_input(key='simple_None_0_P').set_value(123).run()
     app.button(key='simple_save').click().run()
     assert not app.exception
     assert any(m.label=='Плановая цена покупателя' and m.value=='500,00 ₽' for m in app.metric)

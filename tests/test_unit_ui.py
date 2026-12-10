@@ -5,9 +5,15 @@ from ozon_profit import unit_store
 
 def start(tmp_path,monkeypatch):
     monkeypatch.setenv('OZON_PROFIT_DATA_DIR',str(tmp_path))
-    app=AppTest.from_file('app.py',default_timeout=30).run()
-    app.sidebar.radio[0].set_value('Юнит-экономика').run()
-    app.toggle(key='unit_detailed').set_value(True).run()
+    # Keep regression coverage for old saved models without exposing their inputs
+    # in the current dashboard's source-template-only interface.
+    app=AppTest.from_string("""
+from ozon_profit.core import connect
+from ozon_profit.unit_ui import legacy_page
+db=connect()
+try: legacy_page(db)
+finally: db.close()
+""",default_timeout=30).run()
     assert not app.exception
     return app
 

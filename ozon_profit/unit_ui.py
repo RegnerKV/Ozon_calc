@@ -167,8 +167,5 @@ def legacy_page(db):
 
 
 def page(db):
-    if st.toggle('Подробный калькулятор',value=False,key='unit_detailed'):
-        legacy_page(db)
-    else:
-        from .unit_compact_ui import page as compact_page
-        compact_page(db)
+    from .unit_compact_ui import page as multi_page
+    multi_page(db)

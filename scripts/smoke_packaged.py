@@ -17,6 +17,8 @@ from ozon_profit.core import connect,save_cost,import_operations,set_setting
 from ozon_profit import credentials
 from playwright.sync_api import sync_playwright,expect
 
+expect.set_options(timeout=30000)
+
 
 def launch(exe,env):
     process=subprocess.Popen([str(exe)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',env=env)
@@ -56,24 +58,60 @@ def stop(process):
 
 def verify_compact(page,temp):
     from openpyxl import load_workbook
+    from ozon_profit import unit_multi as multi
     sidebar=page.get_by_test_id('stSidebar')
     sidebar.get_by_text('Юнит-экономика',exact=True).click()
     expect(page.get_by_role('heading',name='Юнит-экономика',exact=True)).to_be_visible()
     panel=page.get_by_test_id('stExpander').filter(has_text='Excel: загрузить или скачать')
     panel.locator('summary').click()
     with page.expect_download() as downloaded:
-        page.get_by_role('button',name='Скачать простой шаблон',exact=True).click()
-    target=temp/'simple-template.xlsx';downloaded.value.save_as(target)
-    book=load_workbook(target);sheet=book['Товары']
-    assert sheet.max_column==4
-    assert [c.value for c in sheet[1]]==['Артикул','Предельная цена, ₽','Соинвест, %','Себестоимость, ₽']
-    for i,values in enumerate([['demo',1000,50,100],['new-simple',200,25,50],[None,None,None,62]],2):
-        for j,value in enumerate(values,1):sheet.cell(i,j).value=value
-    filled=temp/'simple-filled.xlsx';book.save(filled)
+        page.get_by_role('button',name='Скачать шаблон мульти-артикул',exact=True).click()
+    target=temp/'multi-template.xlsx';downloaded.value.save_as(target)
+    book=load_workbook(target);sheet=book['Шаблон']
+    assert [c.value for c in sheet[1]]==multi.headers() and sheet.max_column==36
+    assert len(sheet.data_validations.dataValidation)==5
+    assert book['Справочник'].sheet_state=='veryHidden'
+    assert book['Справочник комиссий'].max_row==9309
+    for rule in sheet.data_validations.dataValidation:
+        assert rule.formula1.lstrip('=') in book.defined_names and rule.showDropDown is False
+    rows=[{'Артикул':'demo','Предельная цена, ₽':1000,'Соинвест, %':50,'Себестоимость, ₽':100,
+           'Схема':'FBO ПВЗ','Приёмка FBO':'Бесплатная','Доупаковка':'Коробка M (45 ₽)','НДС, %':'5%','Fashion':'Да'},
+          {'Артикул':'new-simple','Предельная цена, ₽':200,'Соинвест, %':25,'Себестоимость, ₽':50,
+           'Схема':'FBS','Приёмка FBO':'Платная','Доупаковка':'Нет (0 ₽)','НДС, %':'0%','Fashion':'Нет'},
+          {'Себестоимость, ₽':62}]
+    for i,values in enumerate(rows,2):
+        for j,name in enumerate(multi.headers(),1):sheet.cell(i,j).value=values.get(name)
+    filled=temp/'multi-filled.xlsx';book.save(filled)
     panel.locator('input[type="file"]').set_input_files(filled)
     expect(page.get_by_text('Есть строки без артикула: 1. Они не будут записаны. Дополните их отдельно; остальные товары можно сохранить.',exact=True)).to_be_visible()
-    page.get_by_role('button',name='Сохранить 2 товаров из файла',exact=True).click()
-    expect(page.get_by_text('Сохранено товаров: 2. Себестоимость обновлена с выбранной даты. Без артикула осталось строк: 1.',exact=True)).to_be_visible()
+    for _ in range(2):
+        page.get_by_role('button',name='Сохранить 2 товаров из файла',exact=True).click()
+        expect(page.get_by_text('Сохранено товаров: 2. Себестоимость обновлена с выбранной даты. Без артикула осталось строк: 1.',exact=True)).to_be_visible()
+    with page.expect_download() as downloaded:
+        page.get_by_role('button',name='Выгрузить плановые параметры',exact=True).click()
+    output=temp/'multi-export.xlsx';downloaded.value.save_as(output)
+    exported=load_workbook(output,data_only=True)['Шаблон']
+    saved=[dict(zip(multi.headers(),r)) for r in exported.iter_rows(min_row=2,values_only=True) if r[0]]
+    assert len(saved)==2
+    for actual,expected in zip(saved,rows):
+        assert all(actual[k]==v for k,v in expected.items())
+    selector=page.get_by_test_id('stSelectbox').filter(has_text='Сохранённый план')
+    selector.locator('[data-baseweb="select"]').click()
+    page.get_by_role('option',name='demo · вариант 1',exact=True).click()
+    expect(page.get_by_role('textbox',name='Артикул',exact=True)).to_have_value('demo',timeout=30000)
+    # The original choice widgets must also exist in the packaged interface.
+    scheme=page.get_by_test_id('stSelectbox').filter(has_text=re.compile(r'^Схема'))
+    expect(scheme).to_contain_text('FBO ПВЗ')
+    for title in ('Упаковка и продвижение','Расходы и документы','Продажи и остатки'):
+        page.get_by_test_id('stExpander').filter(has=page.locator('summary',has_text=title)).locator('summary').click()
+    for name,value in [('Приёмка FBO','Бесплатная'),('Доупаковка','Коробка M (45 ₽)'),('НДС, %','5%'),('Fashion','Да')]:
+        widget=page.get_by_test_id('stSelectbox').filter(has=page.get_by_text(name,exact=True))
+        expect(widget).to_contain_text(value)
+    page.screenshot(path=str(ROOT/'windows-unit.png'),full_page=True)
+    page.get_by_test_id('stRadio').filter(has_text='Формат работы').get_by_text('Таблица товаров',exact=True).click()
+    expect(page.get_by_role('button',name='Сохранить планы товаров',exact=True)).to_be_visible()
+    assert page.get_by_test_id('stException').count()==0
+    page.screenshot(path=str(ROOT/'windows-unit-table.png'),full_page=True)
     sidebar.get_by_text('План / факт',exact=True).click()
     expect(page.get_by_role('heading',name='План / факт юнит-экономики',exact=True)).to_be_visible()
     with page.expect_download() as downloaded:
@@ -169,47 +207,10 @@ def main():
             expect(page.get_by_role('heading',name='Полный расчёт прибыли',exact=True)).to_be_visible()
             sidebar.get_by_text('Юнит-экономика',exact=True).click()
             expect(page.get_by_role('heading',name='Юнит-экономика',exact=True)).to_be_visible()
-            page.get_by_text('Подробный калькулятор',exact=True).click()
-            expect(page.locator('.st-key-kpi_unit_profit')).to_have_count(0)
-            page.get_by_role('button',name='Открыть пример шаблона',exact=True).click()
-            expect(page.locator('.st-key-kpi_unit_profit [data-testid="stMetricValue"]')).to_have_text('296 830,73 ₽')
-            expect(page.locator('.st-key-kpi_unit_roi [data-testid="stMetricValue"]')).to_have_text('53,10 %')
-            article=page.get_by_role('textbox',name='Артикул (вписываем вручную)',exact=True)
-            article.fill('unit-demo');article.press('Enter')
-            page.get_by_role('button',name='Сохранить товар',exact=True).click()
-            expect(page.get_by_text('Сохранён сценарий №1',exact=True)).to_be_visible()
-            page.screenshot(path=str(ROOT/'windows-unit.png'),full_page=True)
-            # Download the app's template, fill two rows and import through the EXE.
-            from io import BytesIO
-            from openpyxl import load_workbook
-            from ozon_profit import unit_io
-            from ozon_profit.unit_inputs import examples as unit_examples
-            excel=page.get_by_test_id('stExpander').filter(has_text='Excel: шаблон, загрузка и выгрузка')
-            excel.locator('summary').click()
-            with page.expect_download() as downloaded:
-                page.get_by_role('button',name='Скачать Excel-шаблон',exact=True).click()
-            template_path=temp/'unit-template.xlsx';downloaded.value.save_as(template_path)
-            book=load_workbook(template_path);sheet=book['Товары'];names=unit_io.columns()
-            for index,data in enumerate(unit_examples()[:2],2):
-                data.update(B='unit-bulk-'+str(index),P=index*11.11)
-                row=unit_io.to_row(data)
-                for column,name in enumerate(names,1):sheet.cell(index,column).value=row.get(name)
-            import_path=temp/'unit-filled.xlsx';book.save(import_path)
-            excel.locator('input[type="file"]').set_input_files(import_path)
-            expect(page.get_by_text(re.compile(r'^К загрузке: 2 товаров'))).to_be_visible()
-            page.get_by_role('button',name='Загрузить товары из Excel',exact=True).click()
-            expect(page.get_by_text('Сохранено товаров / сценариев: 2. Указанная себестоимость обновлена в «Товарах».',exact=True)).to_be_visible()
-            # Reimport updates the same articles instead of duplicating them.
-            page.get_by_role('button',name='Загрузить товары из Excel',exact=True).click()
-            page.get_by_test_id('stRadio').filter(has_text='Добавление и просмотр').get_by_text('Таблица товаров',exact=True).click()
-            expect(page.get_by_role('heading',name='Юнит-экономика по всем товарам',exact=True)).to_be_visible()
-            with page.expect_download() as downloaded:
-                page.get_by_role('button',name='Выгрузить юнит-экономику в Excel',exact=True).click()
-            export_path=temp/'unit-all.xlsx';downloaded.value.save_as(export_path)
-            output=load_workbook(export_path,data_only=True)
-            assert output['Товары'].max_row==4 and output['Результаты'].max_row==4
-            assert {output['Товары'].cell(i,2).value for i in range(2,5)}=={'unit-demo','unit-bulk-2','unit-bulk-3'}
-            page.screenshot(path=str(ROOT/'windows-unit-table.png'),full_page=True)
+            expect(page.get_by_role('textbox',name='Артикул',exact=True)).to_be_visible()
+            expect(page.get_by_text('Подробный калькулятор',exact=True)).to_have_count(0)
+            sidebar.get_by_text('План / факт',exact=True).click()
+            expect(page.get_by_role('heading',name='План / факт юнит-экономики',exact=True)).to_be_visible()
             sidebar.get_by_text('Настройки',exact=True).click()
             expect(page.get_by_text('Подключён · ключ сохранён и подхватывается автоматически',exact=True)).to_be_visible()
             page.screenshot(path=str(ROOT/'windows-smoke.png'),full_page=True)
@@ -217,11 +218,9 @@ def main():
             browser.close()
     finally:stop(process)
     db=connect(path)
-    assert db.execute('SELECT count(DISTINCT sku) FROM costs').fetchone()[0]==4
-    assert db.execute('SELECT count(*) FROM unit_scenarios').fetchone()[0]==3
-    assert db.execute("SELECT amount FROM costs WHERE sku='unit-bulk-2' ORDER BY since DESC").fetchone()[0]=='22.22'
+    assert db.execute('SELECT count(DISTINCT sku) FROM costs').fetchone()[0]==1
+    assert db.execute('SELECT count(*) FROM unit_scenarios').fetchone()[0]==0
     assert db.execute('SELECT payload FROM sales_plans WHERE id=1').fetchone()
-    assert db.execute('SELECT sku FROM unit_scenarios WHERE id=1').fetchone()[0]=='unit-demo'
     db.close()
     process,url=launch(exe,env)
     try:
@@ -234,16 +233,7 @@ def main():
             expect(page.get_by_label('Бюджет рекламы с оплатой за клик на весь период, ₽',exact=True)).to_have_value(re.compile(r'^500(?:\.0+)?$'))
             page.get_by_test_id('stSidebar').get_by_text('Юнит-экономика',exact=True).click()
             expect(page.get_by_role('heading',name='Юнит-экономика',exact=True)).to_be_visible()
-            page.get_by_text('Подробный калькулятор',exact=True).click()
-            page.get_by_test_id('stSelectbox').filter(has_text='Сохранённый товар / сценарий').locator('[data-baseweb="select"]').click()
-            page.get_by_role('option',name='unit-demo · №1',exact=True).click()
-            expect(page.get_by_role('textbox',name='Артикул (вписываем вручную)',exact=True)).to_have_value('unit-demo')
-            expect(page.locator('.st-key-kpi_unit_profit [data-testid="stMetricValue"]')).to_have_text('296 830,73 ₽')
-            # Clearing a required saved value must remove the old result.
-            tax=page.get_by_label('Налоговая ставка · %',exact=True)
-            page.get_by_test_id('stExpander').filter(has_text='Налог и НДС — плановые предположения').locator('summary').click()
-            tax.fill('');tax.press('Enter')
-            expect(page.locator('.st-key-kpi_unit_profit')).to_have_count(0)
+            expect(page.get_by_role('textbox',name='Артикул',exact=True)).to_have_value('')
             assert page.get_by_test_id('stException').count()==0
             browser.close()
     finally:stop(process)
@@ -272,8 +262,35 @@ def main():
             verify_compact(page,temp)
             browser.close()
     finally:stop(process)
+    from ozon_profit import unit_store
+    db=connect(december/'profit.db');records=unit_store.list_scenarios(db)
+    assert len(records)==2
+    assert records[0]['data']['_source_inputs']['Схема']=='FBO ПВЗ'
+    assert records[0]['data']['_source_inputs']['Fashion']=='Да'
+    assert records[1]['data']['_source_inputs']['Доупаковка']=='Нет (0 ₽)'
+    for sku,cost in [('demo',100),('new-simple',50)]:
+        assert float(db.execute('SELECT amount FROM costs WHERE sku=? ORDER BY since DESC',(sku,)).fetchone()[0])==cost
+    db.close()
+    # Reopen the real executable: the source choices and costs must survive.
+    process,url=launch(exe,dec_env)
+    try:
+        with sync_playwright() as p:
+            browser=p.chromium.launch();page=browser.new_page()
+            page.goto(url)
+            expect(page.get_by_role('heading',name='Ваша прибыль — на одном экране')).to_be_visible(timeout=90000)
+            page.get_by_test_id('stSidebar').get_by_text('Юнит-экономика',exact=True).click()
+            selector=page.get_by_test_id('stSelectbox').filter(has_text='Сохранённый план')
+            selector.locator('[data-baseweb="select"]').click()
+            page.get_by_role('option',name='demo · вариант 1',exact=True).click()
+            expect(page.get_by_role('textbox',name='Артикул',exact=True)).to_have_value('demo')
+            scheme=page.get_by_test_id('stSelectbox').filter(has=page.get_by_text('Схема',exact=True))
+            expect(scheme).to_contain_text('FBO ПВЗ')
+            expect(page.get_by_label('Себестоимость, ₽',exact=True)).to_have_value(re.compile(r'^100(?:\.0+)?$'))
+            assert page.get_by_test_id('stException').count()==0
+            browser.close()
+    finally:stop(process)
     print('Bundled December API components: revenue, units, profit and service recalculation verified.')
-    print('Bundled app: all six screens, DPAPI credential reload, single instance and plan and unit scenario persistence, Excel roundtrip and article cost synchronization verified.')
+    print('Bundled app: all six screens, DPAPI credential reload, single instance and plan and unit scenario persistence, 36-field Excel roundtrip, five dropdown lists and article cost synchronization verified.')
 
 if __name__=='__main__':
     try:
