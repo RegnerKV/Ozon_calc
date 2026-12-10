@@ -65,7 +65,8 @@ def excel(db,since,cfg,records):
                     else:
                         full=copy.deepcopy(prior['data']) if prior else {};full.update(data)
                     if identifier is None and prior:identifier=prior['id']
-                    merged.append((identifier,full,full.get('_plan_settings') or cfg))
+                    conditions=(full.get('_plan_settings') if mode=='conditions' else data.get('_plan_settings')) or cfg
+                    merged.append((identifier,full,conditions))
                 st.dataframe(pd.DataFrame([multi.to_row(d) for _,d,_ in merged],columns=multi.headers()),hide_index=True,width='stretch')
                 if mode=='conditions':
                     st.info('Будут восстановлены известные ставки логистики и пропущенные поля существующих планов. Текущие цены, соинвест, себестоимость, налоговые условия и история стоимости сохраняются.')

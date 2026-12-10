@@ -101,9 +101,24 @@ def verify_compact(page,temp):
     filled=temp/'multi-filled.xlsx';book.save(filled)
     panel.locator('input[type="file"]').set_input_files(filled)
     expect(page.get_by_text('Есть строки без артикула: 1. Они не будут записаны. Дополните их отдельно; остальные товары можно сохранить.',exact=True)).to_be_visible()
-    for _ in range(2):
+    for repeat in range(2):
+        if repeat:
+            page.get_by_label('Эквайринг, %',exact=True).fill('2');page.get_by_label('Эквайринг, %',exact=True).press('Enter')
+            expect(page.get_by_text('Сохранено товаров: 2. Себестоимость обновлена с выбранной даты. Без артикула осталось строк: 1.',exact=True)).not_to_be_visible(timeout=30000)
+            expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
         page.get_by_role('button',name='Сохранить 2 товаров из файла',exact=True).click()
         expect(page.get_by_text('Сохранено товаров: 2. Себестоимость обновлена с выбранной даты. Без артикула осталось строк: 1.',exact=True)).to_be_visible()
+        expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
+        if repeat:
+            from ozon_profit import unit_store
+            live=connect(temp/'profit.db')
+            assert all(r['data']['_plan_settings']['acquiring_pct']==2 for r in unit_store.list_scenarios(live));live.close()
+            page.get_by_label('Эквайринг, %',exact=True).fill('1');page.get_by_label('Эквайринг, %',exact=True).press('Enter')
+            expect(page.get_by_text('Сохранено товаров: 2. Себестоимость обновлена с выбранной даты. Без артикула осталось строк: 1.',exact=True)).not_to_be_visible(timeout=30000)
+            expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
+            page.get_by_role('button',name='Сохранить 2 товаров из файла',exact=True).click()
+            expect(page.get_by_text('Сохранено товаров: 2. Себестоимость обновлена с выбранной даты. Без артикула осталось строк: 1.',exact=True)).to_be_visible()
+            expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
     with page.expect_download() as downloaded:
         page.get_by_role('button',name='Выгрузить юнит-экономику в Excel',exact=True).click()
     output=temp/'multi-export.xlsx';downloaded.value.save_as(output)
