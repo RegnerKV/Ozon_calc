@@ -138,3 +138,13 @@ def test_manual_crossdock_excludes_partner_fee_from_coinvest_discount():
     assert result['meta']['supply'][1]==partner
     assert -result['settled']['crossdock']>=partner
     assert abs(result['settled']['profit']-result['values']['profit'])<D('.00001')
+
+
+def test_rounded_cluster_shares_are_normalized_without_inventing_missing_demand():
+    data,cfg=sample();city='Москва, МО и Дальние регионы'
+    expected=plan.evaluate(data,cfg)['values']
+    rounded=plan.evaluate(data,{**cfg,'shares':{city:99.99}})
+    assert rounded['values']==expected
+    incomplete=plan.evaluate(data,{**cfg,'shares':{city:80}})
+    assert incomplete['values']['forward'] is None and incomplete['values']['profit'] is None
+    assert any('100%' in text for text in incomplete['reasons'])

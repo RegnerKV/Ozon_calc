@@ -53,10 +53,11 @@ def logistics(volume,price,scheme,cfg):
     vi=tier(volume);t=reference()['TRF'];day=cfg['as_of'];shares=cfg.get('shares') or {};loaded=set(cfg.get('warehouses') or [])
     if not shares or sum((dec(v) for v in shares.values()),ZERO)<=0:raise UnitError('Задайте доли заказов по кластерам.')
     if any(c not in t['D'] or dec(v)<0 for c,v in shares.items()):raise UnitError('Проверьте кластеры и доли заказов.')
-    if abs(sum((dec(v) for v in shares.values()),ZERO)-100)>D('.01'):raise UnitError('Сумма долей заказов должна быть 100%.')
+    total_share=sum((dec(v) for v in shares.values()),ZERO)
+    if abs(total_share-100)>D('.01'):raise UnitError('Сумма долей заказов должна быть 100%.')
     fwd=ret=ZERO;details=[]
     for dest,weight in shares.items():
-        weight=dec(weight)/100
+        weight=dec(weight)/total_share
         if not weight:continue
         di=t['D'].index(dest)
         local=rate(vi,dest,dest,price,day) if dest in t['O'] else default_rate(vi,price,day)
