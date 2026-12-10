@@ -6,6 +6,7 @@ import streamlit as st
 from . import unit_store as store,unit_simple_io as files,unit_multi as multi,unit_plan as model
 from . import unit_plan_settings_ui as settings_ui,unit_plan_export as exporter,unit_plan_tariffs as tariffs
 from .presentation import cash
+from . import unit_plan_feedback as feedback,unit_plan_import as importing
 
 @st.cache_data(show_spinner=False)
 def multi_template_bytes():return files.template()
@@ -51,21 +52,34 @@ def excel(db,since,cfg,records):
         upload=st.file_uploader('Файл с товарами',type=['xlsx'],key='simple_upload')
         if upload:
             try:
-                scanned=files.scan(upload.getvalue());items=scanned['items'];orphans=scanned['orphans']
-                st.dataframe(pd.DataFrame([multi.to_row(d) for _,d in items],columns=multi.headers()),hide_index=True,width='stretch')
-                if any('_plan_settings' in d for _,d in items):st.caption('В файле есть условия планов: при загрузке используются они. Для остальных строк — текущие условия калькулятора.')
+                content=upload.getvalue();scanned=files.scan(content);items=scanned['items'];orphans=scanned['orphans']
+                import hashlib
+                mode=st.radio('Что загрузить',['full','conditions'],index=1 if scanned['restore_only'] else 0,
+                    format_func=lambda value:'Все параметры товаров' if value=='full' else 'Только условия и пропущенные поля (без цен и себестоимости)',key='simple_import_mode_'+hashlib.sha256(content).hexdigest()[:16])
+                known={r['id']:r for r in records};latest={r['sku']:r for r in latest_records(records)};merged=[];skipped=[]
+                for identifier,data in items:
+                    prior=known.get(identifier) if identifier is not None else latest.get(data['B'])
+                    if mode=='conditions':
+                        if prior is None:skipped.append(data['B']);continue
+                        full=importing.restore(prior['data'],data)
+                    else:
+                        full=copy.deepcopy(prior['data']) if prior else {};full.update(data)
+                    if identifier is None and prior:identifier=prior['id']
+                    merged.append((identifier,full,full.get('_plan_settings') or cfg))
+                st.dataframe(pd.DataFrame([multi.to_row(d) for _,d,_ in merged],columns=multi.headers()),hide_index=True,width='stretch')
+                if mode=='conditions':
+                    st.info('Будут восстановлены известные ставки логистики и пропущенные поля существующих планов. Текущие цены, соинвест, себестоимость, налоговые условия и история стоимости сохраняются.')
+                    st.dataframe(pd.DataFrame([{'Артикул':d['B'],'Прямая логистика за заказ, ₽':c.get('forward_tariff'),'Обратная логистика за невыкуп, ₽':c.get('reverse_tariff'),'Кросс-докинг, ₽/шт.':c.get('crossdock_unit'),'Источник':c.get('rate_source')} for _,d,c in merged]),hide_index=True,width='stretch')
+                    if skipped:st.warning('Нет сохранённого плана, пропущены: '+', '.join(skipped)+'. Для создания товаров используйте полную загрузку.')
+                elif any('_plan_settings' in d for _,d in items):st.caption('В файле есть условия планов: при загрузке используются они. Для остальных строк — текущие условия калькулятора.')
                 if orphans:
                     st.warning(f'Есть строки без артикула: {len(orphans)}. Они не будут записаны. Дополните их отдельно; остальные товары можно сохранить.')
                     st.download_button('Скачать строки для дополнения',files.orphan_file(orphans),file_name='unit-need-article.xlsx',key='simple_orphans')
-                if st.button(f'Сохранить {len(items)} товаров из файла',type='primary',key='simple_import'):
-                    known={r['id']:r for r in records};latest={r['sku']:r for r in latest_records(records)};merged=[]
-                    for identifier,data in items:
-                        prior=known.get(identifier) if identifier is not None else latest.get(data['B'])
-                        full=copy.deepcopy(prior['data']) if prior else {};full.update(data)
-                        if identifier is None and prior:identifier=prior['id']
-                        merged.append((identifier,_capture(db,full,data.get('_plan_settings') or cfg)))
-                    store.save_many(db,merged,since)
-                    _saved(f'Сохранено товаров: {len(items)}. Себестоимость обновлена с выбранной даты.'+(f' Без артикула осталось строк: {len(orphans)}.' if orphans else ''))
+                label=f'Восстановить условия {len(merged)} товаров' if mode=='conditions' else f'Сохранить {len(merged)} товаров из файла'
+                if st.button(label,type='primary',key='simple_import',disabled=not merged):
+                    store.save_many(db,[(i,_capture(db,d,c)) for i,d,c in merged],since,sync_costs=mode!='conditions')
+                    message=f'Восстановлены условия товаров: {len(merged)}. Цены, соинвест, себестоимость и история стоимости сохранены.' if mode=='conditions' else f'Сохранено товаров: {len(merged)}. Себестоимость обновлена с выбранной даты.'
+                    _saved(message+(f' Без артикула осталось строк: {len(orphans)}.' if orphans else ''))
             except ValueError as exc:st.error(str(exc))
         if records:st.download_button('Выгрузить юнит-экономику в Excel',multi_export_bytes(latest_records(records)),file_name='unit-multi-plans.xlsx',key='simple_export')
 
@@ -97,11 +111,13 @@ def _pnl(result):
             columns[i%3].metric(label,'Нет данных' if value is None else f'{value:.2f}%' if key in ('margin','roi','roi_year') else f'{value:.2f}' if key=='turnover_weeks' else cash(value))
     if result['reasons']:
         with st.expander('Что заполнить для полного расчёта',expanded=True):
-            for reason in result['reasons']:st.write(reason)
+            for reason in feedback.input_issues(result):st.write(reason)
 
 
 def _table(db,records,cfg,since,token):
-    apply=st.checkbox('Применить текущие общие условия ко всем строкам',False,key='plan_apply_conditions')
+    mode=st.radio('Условия для таблицы',['changes','saved','all'],format_func=lambda x:{'changes':'Сохранённые + изменения общих полей','saved':'Только сохранённые','all':'Все текущие общие условия'}[x],key='plan_bulk_conditions',horizontal=True)
+    st.caption('Изменения общих полей сверху сразу пересчитывают таблицу. В первом режиме меняются только изменённые поля: индивидуальные ставки остальных товаров сохраняются. Запись планов — только кнопкой «Сохранить планы товаров».')
+    changes=st.session_state.get('_plan_bulk_changes',{})
     selected=latest_records(records)
     rows=[{'_id':r['id'],**multi.to_row(r['data']),'Хранение, ₽/мес':(r['data'].get('_plan_extras') or {}).get('storage_month')} for r in selected] or [{'_id':None,**{k:None for k in multi.headers()},'Хранение, ₽/мес':None}]
     frame=pd.DataFrame(rows);config={'_id':None,'Артикул':st.column_config.TextColumn()}
@@ -122,16 +138,23 @@ def _table(db,records,cfg,since,token):
         try:
             data=multi.from_row(row,copy.deepcopy(by_id[identifier]['data']) if identifier in by_id else {})
             data.setdefault('_plan_extras',{})['storage_month']=None if multi.blank(row.get('Хранение, ₽/мес')) else float(row['Хранение, ₽/мес'])
-            conditions=cfg if apply else data.get('_plan_settings') or cfg
+            conditions=feedback.conditions_for(data,cfg,changes,mode)
             result=model.evaluate(data,conditions);items.append((identifier,data,conditions))
-            summaries.append({'Артикул':data['B'],**{label:float(result['values'][k]) if result['values'][k] is not None else None for k,label in model.LABELS.items()},'Что уточнить':'; '.join(result['reasons'])})
+            summaries.append(feedback.summary(data,result))
         except ValueError as exc:errors.append(f'Строка {index}: {exc}')
     if st.button('Сохранить планы товаров',key='simple_save_all',type='primary'):
         try:
             if errors:raise ValueError('\n'.join(errors))
             store.save_many(db,[(i,_capture(db,d,c)) for i,d,c in items],since);_saved(f'Сохранено планов: {len(items)}.')
         except ValueError as exc:st.error(str(exc))
-    if summaries:st.subheader('Плановые показатели');st.dataframe(pd.DataFrame(summaries),hide_index=True,width='stretch')
+    if summaries:
+        st.subheader('Плановые показатели')
+        missing=sum(r['Чистая прибыль'] is None for r in summaries)
+        if missing:st.warning(f'Не завершён расчёт товаров: {missing} из {len(summaries)}. Причины — в колонке «Что заполнить» рядом с прибылью. Неизвестные расходы не считаются нулевыми.')
+        summary=pd.DataFrame(summaries)
+        numbers=[c for c in summary if c not in ('Артикул','Что заполнить')]
+        for c in numbers:summary[c]=pd.to_numeric(summary[c],errors='raise').astype('float64')
+        st.dataframe(summary.style.format({c:'{:,.2f}' for c in numbers},na_rep='Нет данных'),hide_index=True,width='stretch',column_config={'Артикул':st.column_config.TextColumn(width='medium'),'Чистая прибыль':st.column_config.NumberColumn(width='small'),'Что заполнить':st.column_config.TextColumn(width='large')},key='plan_bulk_results')
 
 
 def page(db):
@@ -149,6 +172,12 @@ def page(db):
     token=st.session_state.get('_simple_token',0);data=copy.deepcopy(by_id[selected]['data']) if selected is not None else {}
     initial=settings_ui.defaults(db);initial.update(st.session_state.get('_plan_working_cfg') or {});initial.update(data.get('_plan_settings') or {})
     cfg=settings_ui.settings(db,initial,'plan_cfg_'+str(selected)+'_'+str(token)+'_')
+    if mode=='Таблица товаров':
+        before=st.session_state.get('_plan_bulk_previous_cfg') if st.session_state.get('_plan_last_mode')==mode else None
+        if before is None:st.session_state['_plan_bulk_changes']={}
+        else:st.session_state.setdefault('_plan_bulk_changes',{}).update(feedback.changed_conditions(before,cfg))
+        st.session_state['_plan_bulk_previous_cfg']=copy.deepcopy(cfg)
+    st.session_state['_plan_last_mode']=mode
     st.session_state['_plan_working_cfg']=copy.deepcopy(cfg)
     try:model.validate_settings(cfg)
     except ValueError as exc:st.error(str(exc));return

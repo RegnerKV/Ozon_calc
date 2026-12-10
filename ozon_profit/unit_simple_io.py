@@ -93,7 +93,8 @@ def scan(content):
             except (ValueError,TypeError) as exc:errors.append(f'Строка {line}: {exc}')
         if errors:raise ValueError('\n'.join(errors[:30]))
         if not items:raise ValueError('Нет строк с артикулами.')
-        return dict(items=items,orphans=orphans)
+        from .unit_plan_import import restore_only
+        return dict(items=items,orphans=orphans,restore_only=restore_only(book))
     finally:book.close();cached.close()
 
 

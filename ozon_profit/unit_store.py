@@ -47,7 +47,7 @@ def _sync_cost(db,data,since,identifier):
     return True
 
 
-def save_many(db,items,since=None):
+def save_many(db,items,since=None,*,sync_costs=True):
     """All-or-nothing scenario + cost writes. IDs edit; unique articles upsert."""
     init(db);since=str(since or today());date.fromisoformat(since)
     rows=[(identifier,*prepared(data)) for identifier,data in items]
@@ -78,7 +78,7 @@ def save_many(db,items,since=None):
                 identifier=db.execute('INSERT INTO unit_scenarios(sku,payload) VALUES(?,?)',(data['B'],payload)).lastrowid
             else:
                 db.execute("UPDATE unit_scenarios SET sku=?,payload=?,updated=strftime('%Y-%m-%d %H:%M:%f','now') WHERE id=?",(data['B'],payload,identifier))
-            _sync_cost(db,data,since,identifier)
+            if sync_costs:_sync_cost(db,data,since,identifier)
             result.append(identifier)
     return result
 

@@ -13,7 +13,9 @@ SETTING_LABELS={
  'old_speed_pct':'Прежняя скидка FBS, п.п.','supply_mode':'Способ поставки','supply_channel':'Канал сдачи',
  'supply_zone':'Тарифная зона сдачи','deferral_days':'Отсрочка, дней','fashion_program':'Программа Fashion',
  'forward_tariff':'Ставка прямой логистики','reverse_tariff':'Ставка обратной логистики','crossdock_unit':'Кросс-докинг на штуку',
- 'category':'Категория комиссии','ip_variable_pct':'Переменные взносы, %'}
+ 'category':'Категория комиссии','ip_variable_pct':'Переменные взносы, %',
+ 'rate_source':'Источник плановых ставок','manual_volume_tier':'Диапазон объёма исходных ставок','manual_volume':'Объём исходного кросс-докинга, л',
+ 'manual_price_band':'Ценовой диапазон исходных ставок','manual_scheme':'Схема исходных ставок','manual_supply_mode':'Исходный способ поставки','manual_supply_channel':'Исходный канал сдачи','manual_supply_zone':'Исходная тарифная зона сдачи','manual_pallet_liters':'Исходное заполнение паллеты, л'}
 
 
 def export(records):
@@ -23,7 +25,8 @@ def export(records):
     for record in records:
         data=record.get('data',record);sku=data['B'];cfg=data.get('_plan_settings') or {};result=plan.snapshot(data)
         if cfg:
-            for key,label in SETTING_LABELS.items():settings.append([sku,label,cfg.get(key)])
+            for key,label in SETTING_LABELS.items():
+                if key in cfg:settings.append([sku,label,cfg.get(key)])
         for cluster,value in (cfg.get('shares') or {}).items():settings.append([sku,'Доля: '+cluster,value])
         for cluster in cfg.get('warehouses') or []:settings.append([sku,'Склад: '+cluster,True])
         if cfg:settings.append([sku,'Хранение в месяц, ₽',(data.get('_plan_extras') or {}).get('storage_month')])

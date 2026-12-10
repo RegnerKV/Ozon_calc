@@ -45,6 +45,12 @@ def settings(db,initial,key):
     with st.expander('Логистика и поставки'):
         mode=['clusters','manual'];cfg['logistics_mode']=st.radio('Расчёт логистики',mode,index=mode.index(cfg['logistics_mode']),format_func=lambda x:'По кластерам и тарифам' if x=='clusters' else 'Ввести ставки за заказ вручную',key=k('logmode'),horizontal=True)
         if cfg['logistics_mode']=='manual':
+            if cfg.get('rate_source'):
+                st.caption('Плановые ставки восстановлены из: '+str(cfg['rate_source'])+'. При смене ценового диапазона, объёма или поставки потребуются новые ставки.')
+                if st.button('Ввести новые ставки вместо восстановленных',key=k('replace_rates')):st.session_state[k('rates_unlocked')]=True
+                if st.session_state.get(k('rates_unlocked')):
+                    for field in ('manual_volume_tier','manual_volume','manual_price_band','manual_scheme','manual_supply_mode','manual_supply_channel','manual_supply_zone','manual_pallet_liters'):cfg.pop(field,None)
+                    cfg.pop('rate_source',None)
             a,b,c=st.columns(3)
             for col,name,label in [(a,'forward_tariff','Прямая логистика за заказ, ₽'),(b,'reverse_tariff','Обратная логистика за невыкуп, ₽'),(c,'crossdock_unit','Кросс-докинг на штуку, ₽')]:
                 if k(name) not in st.session_state:st.session_state[k(name)]=float(cfg[name]) if cfg.get(name) is not None else None

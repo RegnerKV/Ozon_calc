@@ -5,7 +5,7 @@ Gross tariff view and expected cash-after-coinvest view have the same profit.
 """
 from copy import deepcopy
 from datetime import datetime,timezone
-from decimal import Decimal as D
+from decimal import Decimal as D,ROUND_HALF_UP
 from . import unit_multi as fields,unit_plan_tariffs as tariff
 from .unit_economics import dec,UnitError
 
@@ -111,7 +111,7 @@ def evaluate(data,cfg=None):
         if row['Схема'] is None:raise UnitError('Выберите схему FBO / FBO ПВЗ / FBS.')
         return row['Схема']
     run('scheme',scheme,aux)
-    run('rate',lambda:tariff.commission(row,cfg),aux)
+    run('rate',lambda:tariff.commission(row,cfg) if a('price') is not None else None,aux)
     def speed():
         if a('scheme')!='FBS':return Z,Z
         if cfg['as_of']<'2026-11-19':return -a('price')*dec(cfg['old_speed_pct'])/100,Z
@@ -127,6 +127,9 @@ def evaluate(data,cfg=None):
     run('acquiring',lambda:a('price')*dec(cfg['acquiring_pct'])/100)
     def route():
         if cfg['logistics_mode']=='manual':
+            if cfg.get('manual_scheme') is not None and a('scheme')!=cfg['manual_scheme']:raise UnitError('Изменилась схема продаж: обновите плановые ставки логистики.')
+            if cfg.get('manual_volume_tier') is not None and tariff.tier(req('Объём, л'))!=cfg['manual_volume_tier']:raise UnitError('Изменился диапазон объёма: обновите плановые ставки логистики.')
+            if cfg.get('manual_price_band') is not None and (0 if a('price').quantize(D('.01'),rounding=ROUND_HALF_UP)<=300 else 1)!=cfg['manual_price_band']:raise UnitError('Цена перешла порог 300 ₽: обновите плановые ставки логистики.')
             f=need('ставку прямой логистики за заказ',cfg.get('forward_tariff'))
             r=Z if a('buyout')==1 else need('ставку обратной логистики за невыкуп',cfg.get('reverse_tariff'))
             if f<0 or r<0:raise UnitError('Ставки логистики не могут быть отрицательными.')
@@ -165,6 +168,9 @@ def evaluate(data,cfg=None):
     def supply():
         if a('scheme')=='FBS' or cfg.get('supply_mode')=='self':return Z,Z
         if cfg['logistics_mode']=='manual':
+            if cfg.get('manual_volume') is not None and req('Объём, л')!=dec(cfg['manual_volume']):raise UnitError('Изменился объём: обновите плановую стоимость кросс-докинга.')
+            if any(cfg.get('manual_'+k) is not None and cfg[k]!=cfg['manual_'+k] for k in ('supply_mode','supply_channel','supply_zone')):raise UnitError('Изменилась поставка: обновите плановую стоимость кросс-докинга.')
+            if cfg.get('manual_pallet_liters') is not None and req('На палете, л')!=dec(cfg['manual_pallet_liters']):raise UnitError('Изменилось заполнение паллеты: обновите плановую стоимость кросс-докинга.')
             cost=need('кросс-докинг на штуку',cfg.get('crossdock_unit'))
             if cost<0:raise UnitError('Кросс-докинг не может быть отрицательным.')
             partner=Z

@@ -144,6 +144,8 @@ def verify_compact(page,temp):
     page.get_by_test_id('stRadio').filter(has_text='Формат работы').get_by_text('Таблица товаров',exact=True).click()
     expect(page.get_by_role('button',name='Сохранить планы товаров',exact=True)).to_be_visible()
     assert page.get_by_test_id('stException').count()==0
+    expect(page.locator('.st-key-plan_bulk_results')).to_be_visible(timeout=30000)
+    page.locator('.st-key-plan_bulk_results').scroll_into_view_if_needed()
     page.screenshot(path=str(ROOT/'windows-unit-table.png'),full_page=True)
     sidebar.get_by_text('План / факт',exact=True).click()
     expect(page.get_by_role('heading',name='План / факт юнит-экономики',exact=True)).to_be_visible()
@@ -159,6 +161,33 @@ def verify_compact(page,temp):
     assert 'Налог / резерв' in fact_rows and 'Хранение' in fact_rows
     assert page.get_by_test_id('stException').count()==0
     page.screenshot(path=str(ROOT/'windows-unit-comparison.png'),full_page=True)
+    # Repair conditions from Excel while deliberately stale core values remain untouched.
+    from ozon_profit import unit_plan_import as repair
+    repair_book=load_workbook(edited)
+    repair_book.create_sheet(repair.MARKER)['A1']=repair.RESTORE_TAG
+    sheet=repair_book['Шаблон'];sheet['C2']=9999;sheet['D2']=1;sheet['E2']=999
+    for row in repair_book['Условия плана'].iter_rows(min_row=2):
+        if row[1].value=='Ставка прямой логистики':row[2].value=44
+    repair_file=temp/'repair-conditions.xlsx';repair_book.save(repair_file)
+    live=connect(temp/'profit.db');cost_before=[tuple(r) for r in live.execute('SELECT * FROM costs ORDER BY sku,since')];live.close()
+    sidebar.get_by_text('Юнит-экономика',exact=True).click()
+    panel=page.get_by_test_id('stExpander').filter(has_text='Excel: загрузить или скачать')
+    panel.locator('summary').click()
+    panel.locator('input[type="file"]').set_input_files(repair_file)
+    expect(page.get_by_role('button',name='Восстановить условия 1 товаров',exact=True)).to_be_visible(timeout=30000)
+    page.get_by_role('button',name='Восстановить условия 1 товаров',exact=True).click()
+    expect(page.get_by_text('Восстановлены условия товаров: 1. Цены, соинвест, себестоимость и история стоимости сохранены.',exact=True)).to_be_visible()
+    expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
+    with page.expect_download() as downloaded:
+        page.get_by_role('button',name='Выгрузить юнит-экономику в Excel',exact=True).click()
+    repaired=temp/'repaired-export.xlsx';downloaded.value.save_as(repaired)
+    checked=load_workbook(repaired,data_only=True)
+    target=next(r for r in checked['Шаблон'].iter_rows(min_row=2,values_only=True) if r[0]=='demo')
+    assert target[2]==1000 and target[3]==50 and target[4]==100 and target[7]==30
+    row=next(r for r in checked['P&L'].iter_rows(min_row=2,values_only=True) if r[0]=='demo' and r[1]=='Логистика прямая')
+    assert row[2]==-55
+    live=connect(temp/'profit.db');assert [tuple(r) for r in live.execute('SELECT * FROM costs ORDER BY sku,since')]==cost_before;live.close()
+
 
 
 def main():
@@ -297,7 +326,7 @@ def main():
             expect(page.locator('table.ozon-expenses').get_by_text('Пересчёт стоимости услуг Ozon',exact=True)).to_be_visible()
             assert page.get_by_test_id('stException').count()==0
             page.screenshot(path=str(ROOT/'windows-december.png'),full_page=True)
-            verify_compact(page,temp)
+            verify_compact(page,december)
             browser.close()
     finally:stop(process)
     from ozon_profit import unit_store
