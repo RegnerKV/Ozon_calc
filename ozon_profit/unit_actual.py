@@ -10,7 +10,7 @@ LABELS={
  'recalculation':'Пересчёт стоимости услуг', 'partner':'Программы партнёров',
  'compensation':'Компенсации', 'commission':'Комиссия Ozon', 'acquiring':'Эквайринг',
  'logistics':'Логистика без разделения', 'forward':'Прямая логистика', 'reverse':'Обратная логистика',
- 'lastmile':'Доставка до места выдачи', 'sorting':'Доставка до СЦ', 'intake':'Приёмка / обработка',
+ 'return_processing':'Обработка возврата', 'lastmile':'Доставка до места выдачи', 'sorting':'Доставка до СЦ', 'intake':'Приёмка / обработка',
  'crossdock':'Кросс-докинг', 'packing':'Упаковка / доупаковка', 'storage':'Хранение',
  'fines':'Штрафы', 'services':'Прочие услуги', 'advertising':'Реклама',
  'adjustment':'Прочие начисления', 'costs':'Себестоимость', 'tax':'Налоговый резерв',
@@ -30,6 +30,8 @@ def _named(label,fallback):
     if 'packing' in n or 'packagecost' in n or 'упаков' in n:return 'packing'
     if 'storage' in n or 'хранен' in n:return 'storage'
     if 'fine' in n or 'штраф' in n:return 'fines'
+    if any(v in n for v in ('обработкавозврат','обработканевыкуп','returnprocessing')):return 'return_processing'
+    if any(v in n for v in ('доставкaдосц','доставкадосц','deliverytosc')):return 'sorting'
     if 'приёмк' in n or 'приемк' in n or 'intake' in n:return 'intake'
     if 'сортировоч' in n or 'sorting' in n:return 'sorting'
     if 'меставыдачи' in n or 'lastmile' in n:return 'lastmile'
@@ -88,7 +90,7 @@ def report(db,start,end,sku,prepared=None):
     prepared=prepared or context(db,start,end)
     result=prepared['result'];issues=prepared['issues']
     empty=dict(values={key:None for key in LABELS},units=None,sold=None,returned=None,
-        rows=[],shared=[],issues=list(issues),complete=False,reason='Нет операций артикула за период.')
+        rows=[],shared=[],issues=list(issues),coverage_confirmed=False,complete=False,reason='Нет операций артикула за период.')
     if issues or result['stale_api'] or result['net_mode']:
         empty['reason']='Нужны сверенные подробные начисления за выбранный период.'
         return empty
@@ -119,7 +121,7 @@ def report(db,start,end,sku,prepared=None):
     values={k:(totals[k] if k in totals else ZERO if known_api else None) for k in LABELS}
     # A generic aggregate cannot establish a missing fine-grained component as zero.
     if totals['logistics']:
-        for key in ('forward','reverse','lastmile','sorting','intake'):
+        for key in ('forward','reverse','lastmile','sorting','intake','return_processing','packing'):
             if key not in totals:values[key]=None
     if totals['services']:
         for key in ('acquiring','crossdock','packing','storage','fines'):
@@ -134,4 +136,4 @@ def report(db,start,end,sku,prepared=None):
     values['profit']=profit if complete else None
     reason='Общие расходы не распределены на артикул.' if shared else 'Нет подтверждённой себестоимости / налогового резерва.' if not complete else ''
     return dict(values=values,units=sold-returned,sold=sold,returned=returned,rows=details,shared=shared,
-        issues=[],complete=complete,reason=reason,shared_keys=shared_keys)
+        issues=[],coverage_confirmed=known_api,complete=complete,reason=reason,shared_keys=shared_keys)

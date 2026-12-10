@@ -62,6 +62,23 @@ def verify_compact(page,temp):
     sidebar=page.get_by_test_id('stSidebar')
     sidebar.get_by_text('Юнит-экономика',exact=True).click()
     expect(page.get_by_role('heading',name='Юнит-экономика',exact=True)).to_be_visible()
+    # Set explicit planning assumptions through the packaged UI; no sales history.
+    def choose(label,option):
+        field=page.get_by_test_id('stSelectbox').filter(has=page.get_by_text(label,exact=True))
+        expect(field).to_have_count(1)
+        field.locator('[data-baseweb="select"]').click()
+        page.get_by_role('option',name=option,exact=True).click()
+        expect(field).to_have_count(1)
+        expect(field).to_contain_text(option)
+    choose('Налоговая система плана','УСН Доходы − расходы')
+    page.get_by_label('Ставка налога плана, %',exact=True).fill('15');page.get_by_label('Ставка налога плана, %',exact=True).press('Enter')
+    choose('Форма бизнеса','ООО')
+    page.get_by_text('Других расходов, кроме заполненных, нет',exact=True).click()
+    shipping=page.get_by_test_id('stExpander').filter(has=page.locator('summary',has_text='Логистика и поставки'));shipping.locator('summary').click()
+    page.get_by_text('Ввести ставки за заказ вручную',exact=True).click()
+    for label,value in [('Прямая логистика за заказ, ₽','40'),('Обратная логистика за невыкуп, ₽','30'),('Кросс-докинг на штуку, ₽','18.75')]:
+        page.get_by_label(label,exact=True).fill(value);page.get_by_label(label,exact=True).press('Enter')
+    choose('Точка сдачи FBS','СЦ — самоприёмка')
     panel=page.get_by_test_id('stExpander').filter(has_text='Excel: загрузить или скачать')
     panel.locator('summary').click()
     with page.expect_download() as downloaded:
@@ -75,9 +92,9 @@ def verify_compact(page,temp):
     for rule in sheet.data_validations.dataValidation:
         assert rule.formula1.lstrip('=') in book.defined_names and rule.showDropDown is False
     rows=[{'Артикул':'demo','Предельная цена, ₽':1000,'Соинвест, %':50,'Себестоимость, ₽':100,
-           'Схема':'FBO ПВЗ','Приёмка FBO':'Бесплатная','Доупаковка':'Коробка M (45 ₽)','НДС, %':'5%','Fashion':'Да'},
+           'Схема':'FBO ПВЗ','Приёмка FBO':'Бесплатная','Доупаковка':'Коробка M (45 ₽)','НДС, %':'5%','Fashion':'Да','Комиссия, %':20,'Объём, л':1,'Вес, кг':0.3,'В коробке, шт':70,'Выкуп, %':80,'ДРР на заказ, %':10,'% с доупаковкой':45,'Доля в продажах, %':100,'Продажи/мес':100},
           {'Артикул':'new-simple','Предельная цена, ₽':200,'Соинвест, %':25,'Себестоимость, ₽':50,
-           'Схема':'FBS','Приёмка FBO':'Платная','Доупаковка':'Нет (0 ₽)','НДС, %':'0%','Fashion':'Нет'},
+           'Схема':'FBS','Приёмка FBO':'Платная','Доупаковка':'Нет (0 ₽)','НДС, %':'0%','Fashion':'Нет','Комиссия, %':23,'Объём, л':1,'Вес, кг':0.3,'Выкуп, %':80,'ДРР на заказ, %':0,'Доля в продажах, %':100,'Продажи/мес':100},
           {'Себестоимость, ₽':62}]
     for i,values in enumerate(rows,2):
         for j,name in enumerate(multi.headers(),1):sheet.cell(i,j).value=values.get(name)
@@ -88,13 +105,19 @@ def verify_compact(page,temp):
         page.get_by_role('button',name='Сохранить 2 товаров из файла',exact=True).click()
         expect(page.get_by_text('Сохранено товаров: 2. Себестоимость обновлена с выбранной даты. Без артикула осталось строк: 1.',exact=True)).to_be_visible()
     with page.expect_download() as downloaded:
-        page.get_by_role('button',name='Выгрузить плановые параметры',exact=True).click()
+        page.get_by_role('button',name='Выгрузить юнит-экономику в Excel',exact=True).click()
     output=temp/'multi-export.xlsx';downloaded.value.save_as(output)
     exported=load_workbook(output,data_only=True)['Шаблон']
     saved=[dict(zip(multi.headers(),r)) for r in exported.iter_rows(min_row=2,values_only=True) if r[0]]
     assert len(saved)==2
     for actual,expected in zip(saved,rows):
         assert all(actual[k]==v for k,v in expected.items())
+    pnl=load_workbook(output,data_only=True)['P&L']
+    demo={r[1]:r for r in pnl.iter_rows(min_row=2,values_only=True) if r[0]=='demo'}
+    assert demo['Комиссия Ozon'][2]==-170 and demo['Комиссия Ozon'][3]==-1.7
+    assert demo['Реклама'][2]==-125
+    assert abs(demo['Прибыль до налогов'][2]-479.9375)<.00001
+    assert demo['Чистая прибыль'][2] is not None
     selector=page.get_by_test_id('stSelectbox').filter(has_text='Сохранённый план')
     selector.locator('[data-baseweb="select"]').click()
     page.get_by_role('option',name='demo · вариант 1',exact=True).click()
@@ -107,6 +130,16 @@ def verify_compact(page,temp):
     for name,value in [('Приёмка FBO','Бесплатная'),('Доупаковка','Коробка M (45 ₽)'),('НДС, %','5%'),('Fashion','Да')]:
         widget=page.get_by_test_id('stSelectbox').filter(has=page.get_by_text(name,exact=True))
         expect(widget).to_contain_text(value)
+    expect(page.get_by_role('heading',name='P&L на единицу товара',exact=True)).to_be_visible()
+    page.get_by_label('Комиссия, %',exact=True).fill('30');page.get_by_label('Комиссия, %',exact=True).press('Enter')
+    with page.expect_download() as downloaded:
+        page.get_by_role('button',name='Скачать расчёт этого товара',exact=True).click()
+    edited=temp/'unit-edited.xlsx';downloaded.value.save_as(edited)
+    pnl=load_workbook(edited,data_only=True)['P&L'];pnlrows={r[1]:r for r in pnl.iter_rows(min_row=2,values_only=True)}
+    assert pnlrows['Комиссия Ozon'][2]==-270
+    assert abs(pnlrows['Прибыль до налогов'][2]-379.9375)<.00001
+    page.get_by_role('button',name='Сохранить план',exact=True).click()
+    expect(page.get_by_text('План сохранён. Параметры, тарифы и результат зафиксированы.',exact=True)).to_be_visible()
     page.screenshot(path=str(ROOT/'windows-unit.png'),full_page=True)
     page.get_by_test_id('stRadio').filter(has_text='Формат работы').get_by_text('Таблица товаров',exact=True).click()
     expect(page.get_by_role('button',name='Сохранить планы товаров',exact=True)).to_be_visible()
@@ -119,6 +152,11 @@ def verify_compact(page,temp):
     output=temp/'comparison.xlsx';downloaded.value.save_as(output)
     comparison=load_workbook(output,data_only=True)['План и факт']
     assert comparison['B3'].value==500 and comparison['C3'].value==780.95
+    fact_rows={r[0]:r for r in comparison.iter_rows(min_row=3,values_only=True)}
+    assert fact_rows['Логистика общая'][2]==-78.14
+    assert fact_rows['Логистика прямая'][2] is None
+    assert abs(fact_rows['Прочее'][2]-239.26)<.00001
+    assert 'Налог / резерв' in fact_rows and 'Хранение' in fact_rows
     assert page.get_by_test_id('stException').count()==0
     page.screenshot(path=str(ROOT/'windows-unit-comparison.png'),full_page=True)
 
@@ -267,6 +305,9 @@ def main():
     assert len(records)==2
     assert records[0]['data']['_source_inputs']['Схема']=='FBO ПВЗ'
     assert records[0]['data']['_source_inputs']['Fashion']=='Да'
+    assert records[0]['data']['_source_inputs']['Комиссия, %']==30
+    assert records[0]['data']['_plan_model']=='tariff-plan-2026-12-v1'
+    assert records[0]['data']['_plan_values']['profit'] is not None
     assert records[1]['data']['_source_inputs']['Доупаковка']=='Нет (0 ₽)'
     for sku,cost in [('demo',100),('new-simple',50)]:
         assert float(db.execute('SELECT amount FROM costs WHERE sku=? ORDER BY since DESC',(sku,)).fetchone()[0])==cost
@@ -290,7 +331,7 @@ def main():
             browser.close()
     finally:stop(process)
     print('Bundled December API components: revenue, units, profit and service recalculation verified.')
-    print('Bundled app: all six screens, DPAPI credential reload, single instance and plan and unit scenario persistence, 36-field Excel roundtrip, five dropdown lists and article cost synchronization verified.')
+    print('Bundled app: all six screens, DPAPI credential reload, single instance and plan and unit scenario persistence, independent tariff planning, P&L recalculation, 36-field Excel roundtrip, five dropdown lists, persisted plan conditions and article cost synchronization verified.')
 
 if __name__=='__main__':
     try:

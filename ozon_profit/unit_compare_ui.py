@@ -11,7 +11,7 @@ from .ui_pages import today,latest_period
 from .unit_io import _finish
 
 
-def comparison(planned,actual,period=False):
+def legacy_comparison(planned,actual,period=False):
     p=plan.evaluate(planned);net=actual['units']
     plan_scale=net if period and net is not None and net>0 else None if period else 1
     fact_scale=1 if period else net if net is not None and net>0 else None
@@ -26,51 +26,46 @@ def comparison(planned,actual,period=False):
 
 
 def page(db):
+    from . import unit_pnl,unit_plan
     st.header('План / факт юнит-экономики')
-    records=store.list_scenarios(db)
-    names={r['sku']:r['name'] for r in db.execute('SELECT sku,name FROM products')}
+    records=store.list_scenarios(db);names={r['sku']:r['name'] for r in db.execute('SELECT sku,name FROM products')}
     for r in records:names.setdefault(r['sku'],r['data'].get('name') or r['sku'])
-    names.update({r[0]:names.get(r[0],r[0]) for r in db.execute("SELECT DISTINCT sku FROM operations WHERE sku<>''")})
-    if not names:st.info('Добавьте артикул в юнит-экономику или загрузите данные магазина.');return
+    if not names:st.info('Добавьте артикул или загрузите данные магазина.');return
     sku=st.selectbox('Артикул',sorted(names),format_func=lambda v:v+' · '+names[v],key='compare_sku')
     a,b=latest_period(db);left,right=st.columns(2)
-    start=left.date_input('Период с',a,key='compare_start',format='DD.MM.YYYY')
-    end=right.date_input('Период по',b,key='compare_end',format='DD.MM.YYYY')
+    start=left.date_input('Период с',a,key='compare_start',format='DD.MM.YYYY');end=right.date_input('Период по',b,key='compare_end',format='DD.MM.YYYY')
     if end<start:st.error('Проверьте даты.');return
-    candidates={r['id']:r for r in records if r['sku']==sku}
-    selected=None
-    if candidates:
-        ordered=[r[0] for r in db.execute('SELECT id FROM unit_scenarios WHERE sku=? ORDER BY updated DESC,id DESC',(sku,))]
-        if len(ordered)>1:selected=st.selectbox('Вариант плана',ordered,format_func=lambda i:'Вариант '+str(ordered.index(i)+1)+' · '+str((candidates[i]['data'].get('_unit_basis') or {}).get('saved_at','ранее сохранённый')),key='compare_plan')
-        else:selected=ordered[0]
+    candidates={r['id']:r for r in records if r['sku']==sku};ordered=[r[0] for r in db.execute('SELECT id FROM unit_scenarios WHERE sku=? ORDER BY updated DESC,id DESC',(sku,))]
+    selected=st.selectbox('Вариант плана',ordered,format_func=lambda i:'Вариант '+str(i),key='compare_plan') if len(ordered)>1 else ordered[0] if ordered else None
     data=candidates[selected]['data'] if selected is not None else {'B':sku}
-    if not data.get('_unit_basis'):st.info('Для фиксации плановых удержаний откройте этот артикул в простом режиме «Юнит-экономики» и сохраните план. Уже известные цена и себестоимость показаны ниже.')
     mode=st.radio('Сравнивать',['На одну проданную штуку','За период при фактическом объёме'],horizontal=True,key='compare_mode')
-    actual=report(db,start,end,sku);rows,p=comparison(data,actual,mode.startswith('За период'))
+    actual=report(db,start,end,sku);rows,p=unit_pnl.comparison(data,actual,mode.startswith('За период'))
     counts=st.columns(3)
-    counts[0].metric('Продано',units(actual['sold']) if actual['sold'] is not None else 'Нет данных')
-    counts[1].metric('Возвращено',units(actual['returned']) if actual['returned'] is not None else 'Нет данных')
-    counts[2].metric('После возвратов',units(actual['units']) if actual['units'] is not None else 'Нет данных')
-    st.caption('Суммы со знаком: поступления положительные, списания отрицательные. На штуку — суммы за период / (проданные − возвращённые изделия). Продажи и возвраты относятся к финансовым датам и могут быть из разных заказов.')
-    if actual['units'] is None or actual['units']<=0:st.info('Нет положительного количества продаж после возвратов: фактические суммы на штуку и масштабирование плана за период не определены. Факт за период можно просмотреть отдельно.')
+    for col,key,label in zip(counts,('sold','returned','units'),('Продано','Возвращено','После возвратов')):col.metric(label,units(actual[key]) if actual[key] is not None else 'Нет данных')
+    st.caption('План и факт — после зачёта соинвеста. На штуку: суммы периода / (проданные − возвращённые изделия). Общая логистика — подытог, повторно не вычитается. Минус — списания, плюс — поступления и возмещения. Операции относятся к финансовым датам; это не когорта оформленных заказов.')
+    st.caption('Плановый Кр рассчитан для артикула отдельно. Фактические пересчёты и выплаты без расшифровки по услугам входят в «Прочее»; выдуманного распределения нет. Факт объединяет схемы продаж выбранного артикула.')
+    if actual['units'] is None or actual['units']<=0:st.info('Нет положительного количества после возвратов: суммы на штуку и масштабирование плана за период не определены.')
     if actual['reason']:st.warning(actual['reason'])
-    if actual['issues']:st.dataframe(pd.DataFrame({'Что проверить':actual['issues']}),hide_index=True)
     def display(value):return cash(value) if value is not None else 'Нет данных'
     frame=pd.DataFrame([{'Статья':r['Статья'],'План, ₽':display(r['План']),'Факт, ₽':display(r['Факт'])} for r in rows])
-    st.dataframe(frame,hide_index=True,width='stretch',key='unit_comparison')
-    basis=p['basis']
-    if basis.get('start'):st.caption('План: условия за '+basis['start']+' — '+basis['end']+', сохранены '+basis['saved_at']+'. '+p['note'])
+    st.dataframe(frame,hide_index=True,width='stretch',height=850,key='unit_comparison')
+    if data.get('_plan_saved_at'):st.caption('План сохранён '+data['_plan_saved_at']+'. Тарифная дата: '+data['_plan_settings']['as_of']+'. Период факта план не изменяет.')
     for reason in p['reasons']:st.caption('План: '+reason)
-    if (data.get('_unit_overrides') or {}).get('extra'):st.caption('В плане есть внешние расходы, для которых в Ozon нет факта. Сопоставимый итог факта не определён.')
-    st.caption('Факт: финансовые операции Seller API / загруженные отчёты. Себестоимость — из вашего справочника, налог — расчётный резерв по настройкам, а не уплата налога Ozon. Внешние расходы не определяются по API.')
+    st.caption('Факт: начисления Seller API / загруженные отчёты. Себестоимость — исторический справочник; налог — резерв приложения. НДС и взносы ИП не являются списаниями Ozon и без подтверждения показаны как «Нет данных». Итог факта скрыт, если в плане есть неподтверждённые внешние расходы или НДС.')
     if actual['shared']:
-        with st.expander('Общие расходы магазина — без распределения на артикул',expanded=True):
+        with st.expander('Общие списания магазина — без артикула'):
             grouped=defaultdict(float)
             for row in actual['shared']:grouped[row['label']]+=float(row['amount'])
             st.dataframe(pd.DataFrame([{'Статья':k,'За весь магазин, ₽':v} for k,v in grouped.items()]),hide_index=True,width='stretch')
-            st.caption('Эти суммы не добавлены к фактическим списаниям выбранного артикула. Полный результат скрыт до подтверждения привязки.')
-    with st.expander('Подтверждённые операции артикула'):
-        st.dataframe(pd.DataFrame([{'Дата':r['day'],'Статья':r['label'],'Отправление':r['order'],'Сумма за период, ₽':float(r['amount'])} for r in actual['rows']]),hide_index=True,width='stretch')
+            st.caption('Не добавлены в «Прочее» выбранного артикула: привязка товара неизвестна.')
+    with st.expander('Расшифровка «Прочее»'):
+        known={'revenue','commission','acquiring','logistics',*unit_plan.LOG_KEYS,'advertising','crossdock','storage'}
+        other=[{'Дата':r['day'],'Статья':r['label'],'Сумма, ₽':float(r['amount'])} for r in actual['rows'] if r['category'] not in known]
+        if other:st.dataframe(pd.DataFrame(other),hide_index=True,width='stretch')
+        else:st.caption('Прочих привязанных начислений за период нет.')
     book=Workbook();sheet=book.active;sheet.title='План и факт';sheet.append(['Артикул',sku,str(start),str(end),mode]);sheet.append(['Статья','План, ₽','Факт, ₽'])
     for r in rows:sheet.append([r['Статья'],float(r['План']) if r['План'] is not None else None,float(r['Факт']) if r['Факт'] is not None else None])
     st.download_button('Скачать сравнение Excel',_finish(book),file_name='unit-plan-fact.xlsx',key='compare_export')
+
+# The public comparison uses the same engine as the screen.
+from .unit_pnl import comparison

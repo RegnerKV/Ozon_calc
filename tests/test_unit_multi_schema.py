@@ -95,7 +95,7 @@ def test_card_and_bulk_editor_use_identical_choices_and_persist_them(tmp_path,mo
     app.text_input(key='simple_None_0_B').set_value('choices').run()
     app.button(key='simple_save').click().run();assert not app.exception
     app.radio(key='simple_mode').set_value('Таблица товаров').run()
-    editor=app.dataframe[0];config=json.loads(editor.proto.columns)
+    editor=next(d for d in app.dataframe if 'Артикул' in d.value.columns and '_id' in d.value.columns);config=json.loads(editor.proto.columns)
     for field,options in OPTIONS.items():
         assert config[field]['type_config']['options']==options
     # Edit the grid: all five list fields and numeric zero must reach storage.

@@ -9,7 +9,7 @@ from ozon_profit.core import connect,save_cost,set_setting,import_operations,cal
 from ozon_profit.seller_api import init_tables
 from ozon_profit import unit_simple as plan,unit_simple_io as files,unit_store as store,unit_multi as multi
 from ozon_profit.unit_actual import report
-from ozon_profit.unit_compare_ui import comparison
+from ozon_profit.unit_compare_ui import legacy_comparison as comparison
 from test_december_finance import stage,fixture
 
 
@@ -160,7 +160,8 @@ def test_source_ui_calculates_buyer_and_upserts_not_duplicates(tmp_path,monkeypa
     app=AppTest.from_file('app.py',default_timeout=30).run()
     app.sidebar.radio[0].set_value('Юнит-экономика').run()
     assert not app.toggle
-    assert len(app.text_input)==1 and len(app.number_input)==30
+    assert len(app.text_input)==1
+    assert len([w for w in app.number_input if w.key.startswith('simple_None_0_') and w.key!='simple_None_0_storage'])==30
     assert {w.label for w in app.selectbox if w.label in multi.choices()}==set(multi.choices())
     app.text_input(key='simple_None_0_B').set_value('NEW')
     app.number_input(key='simple_None_0_N').set_value(1000)
@@ -176,7 +177,7 @@ def test_source_ui_calculates_buyer_and_upserts_not_duplicates(tmp_path,monkeypa
     assert not app.exception
     assert app.selectbox(key='compare_sku').value=='NEW'
     frame=next(f.value for f in app.dataframe if 'План, ₽' in f.value.columns)
-    assert frame.loc[frame['Статья']=='Реализация покупателям','План, ₽'].iloc[0]=='500,00 ₽'
+    assert frame.loc[frame['Статья']=='Цена покупателя','План, ₽'].iloc[0]=='500,00 ₽'
     assert set(frame['Факт, ₽'])=={'Нет данных'}
 
 

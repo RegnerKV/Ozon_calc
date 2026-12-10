@@ -51,6 +51,8 @@ def scan(content):
         external=(name=='Шаблон' or 'Схема' in headers) and 'Предельная цена, ₽' in headers
         recognized=[h for h in headers if h in HEADERS or h in unit_io.columns()]
         if len(recognized)!=len(set(recognized)):raise ValueError('Повторяющиеся заголовки столбцов.')
+        from .unit_plan_export import imported_settings
+        conditions=imported_settings(book)
         items=[];orphans=[];errors=[]
         for line,(source,cache) in enumerate(zip(sheet.iter_rows(min_row=2),cached[name].iter_rows(min_row=2)),2):
             row={};percent={unit_io.label(k) for k in unit_io.PERCENTS}|multi.PERCENT|{unit_io.weight_label(c) for c in unit_io.reference()['clusters']}
@@ -85,6 +87,8 @@ def scan(content):
                 buyer_price(data)
                 if legacy and data.get('CX') is not None and data.get('T') is not None:
                     data['_unit_ad_order_pct']=data['CX'];data['_unit_buyout']=data['T']
+                if data['B'] in conditions:
+                    cfg,extras=conditions[data['B']];data['_plan_settings']=cfg;data['_plan_extras']=extras
                 items.append((identifier,data))
             except (ValueError,TypeError) as exc:errors.append(f'Строка {line}: {exc}')
         if errors:raise ValueError('\n'.join(errors[:30]))
