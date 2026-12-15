@@ -200,7 +200,7 @@ def test_failed_later_method_does_not_destroy_finance_snapshot():
     api,_,_=client([types_response(),day_response([accrual()]),posting_response(),posting_response(),catalog_response()])
     sync(db,api,DAY,DAY)
     stamp=db.execute("SELECT value FROM settings WHERE key='api_last_success'").fetchone()[0]
-    api,_,_=client([types_response(),day_response([accrual(amount='1')]),Response(status=403)])
+    api,_,_=client([types_response(),day_response([accrual(amount='1')]),Response(status=403),Response(status=403)])
     with pytest.raises(ApiError):sync(db,api,DAY,DAY)
     assert db.execute('SELECT amount FROM api_finance').fetchone()[0]=='20'
     assert db.execute("SELECT value FROM settings WHERE key='api_last_success'").fetchone()[0]==stamp
@@ -321,7 +321,7 @@ def test_catalog_failure_preserves_financial_snapshot():
     api,_,_=client([types_response(),day_response([accrual()]),catalog_response()])
     sync(db,api,DAY,DAY,schemes=())
     with db:db.execute('DELETE FROM product_links')
-    api,_,_=client([types_response(),day_response([accrual(amount='1')]),Response(status=403)])
+    api,_,_=client([types_response(),day_response([accrual(amount='1')]),Response(status=403),Response(status=403)])
     with pytest.raises(ApiError):sync(db,api,DAY,DAY,schemes=())
     assert db.execute('SELECT amount FROM api_finance').fetchone()[0]=='20'
     db.close()
@@ -366,7 +366,7 @@ def test_order_snapshot_refresh_removes_disappeared_orders_and_partial_coverage(
     api,_,_=client([types_response(),day_response([]),posting_response([raw]),posting_response()])
     sync(db,api,DAY,DAY)
     assert summary(db,DAY,DAY)['total']==2
-    api,_,_=client([types_response(),day_response([]),posting_response(),Response(status=403)])
+    api,_,_=client([types_response(),day_response([]),posting_response(),Response(status=403),Response(status=403)])
     with pytest.raises(ApiError):sync(db,api,DAY,DAY)
     assert summary(db,DAY,DAY)['total']==2
     api,_,_=client([types_response(),day_response([]),posting_response(),posting_response()])
@@ -403,3 +403,41 @@ def test_scope_filters_other_schema_and_never_calls_it_zero():
     assert summary(db,DAY,DAY)['total']==2 and summary(db,DAY,DAY)['cancelled']==0
     set_setting(db,'api_schemes','["fbs"]')
     assert summary(db,DAY,DAY)['total']==2 and summary(db,DAY,DAY)['cancelled']==2
+
+
+def test_forecast_requests_optional_details_without_storing_personal_data():
+    raw=posting();raw['analytics_data']={'warehouse_id':42,'warehouse_name':'Safe warehouse','city':'PRIVATE'}
+    raw['financial_data']={'cluster_from':'Москва, МО и Дальние регионы','cluster_to':'Красноярск','products':[{'product_id':987,'price':1000,'customer_price':500,'commission_percent':30,'private':'PRIVATE'}]}
+    raw['customer']={'name':'PRIVATE','phone':'PRIVATE'}
+    api,session,_=client([posting_response([raw]),Response({'result':[{'macrolocal_cluster_id':1,'data':{'macrolocal_cluster':{'name':'Москва, МО и Дальние регионы'},'fulfillments':[{'warehouse_id':42}]}}]})])
+    rows=api.postings('fbo',SINCE,TO)
+    assert session.calls[0][1]['json']['with']=={'analytics_data':True,'financial_data':True,'legal_info':False}
+    assert rows[0]['forecast_data']['cluster_to']=='Красноярск'
+    assert rows[0]['forecast_data']['products'][0]['customer_price']==500
+    assert 'PRIVATE' not in json.dumps(rows)
+
+
+def test_forecast_details_denied_falls_back_without_destroying_order_download():
+    api,session,_=client([Response(status=403),posting_response([posting()])])
+    rows=api.postings('fbo',SINCE,TO)
+    assert len(rows)==1
+    assert session.calls[0][1]['json']['with']['financial_data'] is True
+    assert session.calls[1][1]['json']['with']['financial_data'] is False
+
+
+def test_numeric_cluster_codes_use_reference_not_guessed_cities():
+    raw=posting();raw['financial_data']={'cluster_from':'1','cluster_to':'2'}
+    api,session,_=client([posting_response([raw]),Response({'result':[
+        {'macrolocal_cluster_id':1,'data':{'macrolocal_cluster':{'name':'Москва, МО и Дальние регионы'}}},
+        {'macrolocal_cluster_id':2,'data':{'macrolocal_cluster':{'name':'Красноярск'}}}]})])
+    row=api.postings('fbo',SINCE,TO)[0]
+    assert row['forecast_data']['cluster_from_name']=='Москва, МО и Дальние регионы'
+    assert row['forecast_data']['cluster_to_name']=='Красноярск'
+
+
+def test_forecast_metadata_does_not_copy_nested_unknown_objects():
+    raw=posting();raw['financial_data']={'cluster_from':{'unknown':'PRIVATE'},'cluster_to':'Красноярск','products':[{
+        'product_id':987,'price':{'amount':'1000','currency':'RUB','unknown':'PRIVATE'},'customer_price':{'private':'PRIVATE'},'commission':{'percent':{'unknown':'PRIVATE'}}}]}
+    api,_,_=client([posting_response([raw])]);row=api.postings('fbo',SINCE,TO)[0]
+    assert 'PRIVATE' not in json.dumps(row)
+    assert row['forecast_data']['cluster_from'] is None

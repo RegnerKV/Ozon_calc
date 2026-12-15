@@ -49,6 +49,7 @@ jobs:
             windows-unit.png
             windows-unit-table.png
             windows-unit-comparison.png
+            windows-order-forecast.png
           if-no-files-found: ignore
   release:
     if: startsWith(github.ref, 'refs/tags/')

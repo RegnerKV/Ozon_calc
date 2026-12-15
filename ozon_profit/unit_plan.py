@@ -69,7 +69,7 @@ def freeze(data,cfg):
     return data
 
 
-def evaluate(data,cfg=None):
+def evaluate(data,cfg=None,*,cash_overrides=None):
     cfg=deepcopy(cfg or data.get('_plan_settings') or {})
     values={k:None for k in LABELS};reasons=[];e={};aux={}
     def need(label,v):
@@ -98,7 +98,9 @@ def evaluate(data,cfg=None):
         if sales<=0:raise UnitError('Для месячных расходов нужны положительные продажи в месяц.')
         return value/sales
     def annual(value):return monthly(value/12) if value else Z
-    try:row=fields.normalize(fields.to_row(data));cfg=validate_settings(cfg)
+    try:
+        if cash_overrides and (set(cash_overrides)-{'intake','lastmile','sorting'} or any(dec(v)<0 for v in cash_overrides.values())):raise UnitError('Некорректная оценка расходов отправления.')
+        row=fields.normalize(fields.to_row(data));cfg=validate_settings(cfg)
     except (ValueError,KeyError) as exc:return dict(values=values,settled=values.copy(),reasons=[str(exc)],meta={},metrics={})
     run('price',lambda:req('Предельная цена, ₽'),aux)
     run('buyer',lambda:a('price')*(1-req('Соинвест, %')/100),aux)
@@ -138,9 +140,10 @@ def evaluate(data,cfg=None):
     run('route',route,aux)
     run('forward',lambda:a('route')[0]/a('buyout'))
     run('reverse',lambda:a('route')[1]*(1-a('buyout'))/a('buyout'))
-    run('lastmile',lambda:min(a('price')*dec(cfg['lastmile_pct'])/100,D(25))/a('buyout'))
+    run('lastmile',lambda:dec(cash_overrides['lastmile']) if cash_overrides and 'lastmile' in cash_overrides else min(a('price')*dec(cfg['lastmile_pct'])/100,D(25))/a('buyout'))
     run('return_processing',lambda:D(15)*(1-a('buyout'))/a('buyout'))
     def intake():
+        if cash_overrides and 'intake' in cash_overrides:return dec(cash_overrides['intake'])
         sch=a('scheme')
         if sch=='FBS':
             points={'sc':0,'sc_trust':10,'courier':0,'pvz':10,'utk':17,'gorb':2}
@@ -151,6 +154,7 @@ def evaluate(data,cfg=None):
         return Z if row['Приёмка FBO']=='Бесплатная' else min(D(5)+max(Z,tariff.ceil(req('Объём, л'))-1),D(60))
     run('intake',intake)
     def sorting():
+        if cash_overrides and 'sorting' in cash_overrides:return dec(cash_overrides['sorting'])
         if cfg['as_of']<'2026-12-01':return Z
         factor=1-a('buyout')
         if a('scheme')=='FBO ПВЗ' or a('scheme')=='FBS' and cfg.get('fbs_point') in ('pvz','utk','gorb'):factor+=1

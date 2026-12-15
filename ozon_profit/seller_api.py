@@ -17,6 +17,7 @@ from .credentials import validate
 BASE='https://api-seller.ozon.ru'
 PRODUCT_INFO='/v3/product/info/list'
 PRODUCT_LIST='/v3/product/list'
+CLUSTERS='/v2/cluster/list'
 ENDPOINTS={'finance':'/v1/finance/accrual/by-day','types':'/v1/finance/accrual/types','fbo':'/v3/posting/fbo/list','fbs':'/v4/posting/fbs/list'}
 
 
@@ -84,6 +85,8 @@ class SellerClient:
         self.session=session or requests.Session()
         self.sleep=sleep
         self._accrual_types=None
+        self._clusters=None
+        self._posting_details=True
 
     def __repr__(self):return '<SellerClient credentials=hidden>'
 
@@ -111,7 +114,7 @@ class SellerClient:
         return re.sub(r'\s+',' ',text).strip()[:600]
 
     def post(self,endpoint,payload):
-        if endpoint not in (*ENDPOINTS.values(),PRODUCT_INFO,PRODUCT_LIST):raise ApiError('Недопустимый метод API')
+        if endpoint not in (*ENDPOINTS.values(),PRODUCT_INFO,PRODUCT_LIST,CLUSTERS):raise ApiError('Недопустимый метод API')
         for attempt in range(4):
             try:
                 response=self.session.post(BASE+endpoint,json=payload,
@@ -253,27 +256,66 @@ class SellerClient:
                     products[sku]=record
         return list(products.values())
 
+    def cluster_names(self):
+        if self._clusters is not None:return self._clusters
+        self._clusters={'ids':{},'warehouses':{}}
+        data=self.post(CLUSTERS,None)
+        if not isinstance(data.get('result'),list):raise ApiError('Не распознан справочник кластеров Ozon.')
+        for cluster in data['result']:
+            info=cluster.get('data') or {};name=(info.get('macrolocal_cluster') or {}).get('name')
+            identifier=cluster.get('macrolocal_cluster_id')
+            if not name or identifier is None:continue
+            self._clusters['ids'][str(identifier)]=str(name)
+            for warehouse in info.get('fulfillments') or []:
+                if warehouse.get('warehouse_id') is not None:self._clusters['warehouses'][str(warehouse['warehouse_id'])]=str(name)
+        return self._clusters
+
+    def forecast_clusters(self,postings):
+        # Numeric cluster IDs need the documented reference, never a guessed city.
+        needed=any(any(str(p.get('forecast_data',{}).get(k) or '').isdigit() for k in ('cluster_from','cluster_to')) or not p.get('forecast_data',{}).get('cluster_from') and p.get('forecast_data',{}).get('warehouse_id') is not None for p in postings)
+        if not needed:return
+        try:names=self.cluster_names()
+        except ApiError:
+            for p in postings:p.setdefault('forecast_data',{})['cluster_reference_error']=True
+            return
+        for p in postings:
+            data=p.setdefault('forecast_data',{})
+            for key in ('cluster_from','cluster_to'):
+                name=names['ids'].get(str(data.get(key)))
+                if name:data[key+'_name']=name
+            if not data.get('cluster_from'):
+                name=names['warehouses'].get(str(data.get('warehouse_id')))
+                if name:data['cluster_from_name']=name
+
     def postings(self,kind,since,to):
         if kind not in ('fbo','fbs'):raise ApiError('Неизвестная схема работы')
         result=[];seen=set();cursor='';cursors=set()
         for _ in range(10000):
-            raw=self.post(ENDPOINTS[kind],posting_payload(since,to,cursor,limit=100))
+            query=posting_payload(since,to,cursor,limit=100,details=self._posting_details)
+            try:raw=self.post(ENDPOINTS[kind],query)
+            except ApiHttpError as exc:
+                if not self._posting_details or exc.status not in (400,403):raise
+                raw=self.post(ENDPOINTS[kind],posting_payload(since,to,cursor,limit=100,details=False))
+                self._posting_details=False
             items=raw.get('postings',[]);more=raw.get('has_next',False);next_cursor=raw.get('cursor','')
             if 'result' in raw or (raw and not {'postings','has_next','cursor'}.intersection(raw)) or not isinstance(items,list) or not isinstance(more,bool) or not isinstance(next_cursor,str):
                 raise ApiError('Изменился формат отправлений Ozon')
             for item in items:
                 clean=clean_posting(item,kind)
+                if not self._posting_details:clean['forecast_data']['details_unavailable']=True
                 if clean['posting_number'] in seen:raise ApiError('Ozon повторил отправление на нескольких страницах')
                 seen.add(clean['posting_number']);result.append(clean)
-            if not more:return result
+            if not more:
+                self.forecast_clusters(result)
+                return result
             if not items or not next_cursor or next_cursor in cursors:raise ApiError('Курсор отправлений не продвигается')
             cursors.add(next_cursor);cursor=next_cursor
         raise ApiError('Слишком много страниц заказов; сузьте период')
 
 
-def posting_payload(since,to,cursor='',limit=1):
+def posting_payload(since,to,cursor='',limit=1,*,details=False):
     return {'cursor':cursor,'sort_dir':'ASC','filter':{'since':since,'to':to},'limit':limit,
-            'with':{'analytics_data':False,'financial_data':False,'legal_info':False}}
+            'with':{'analytics_data':bool(details),'financial_data':bool(details),'legal_info':False}}
 
 
 def _rub_money(value):
@@ -340,8 +382,9 @@ def clean_posting(item,kind):
         for p in item['products']:
             quantity=p['quantity']
             if not isinstance(quantity,int) or isinstance(quantity,bool) or quantity<=0:raise ValueError()
-            products.append({k:p.get(k) for k in ['sku','offer_id','name','quantity','price']})
-        return dict(posting_number=number,status=status,schema=kind,products=products,
+            products.append({k:p.get(k) for k in ['sku','offer_id','name','quantity','price','is_marketplace_buyout']})
+        from .posting_forecast_data import details
+        return dict(posting_number=number,status=status,substatus=item.get('substatus'),schema=kind,products=products,forecast_data=details(item,kind),
                     created_at=item.get('in_process_at') or item.get('created_at'),
                     order_created_at=item.get('created_at') if kind=='fbo' else item.get('in_process_at'),
                     parent_posting_number=item.get('parent_posting_number'))

@@ -133,6 +133,8 @@ def overview(db):
         cols[1].metric('Реализация покупателям','Требуется проверка')
         cols[2].metric('Начислено Ozon',cash(raw_net))
         st.dataframe(pd.DataFrame({'Что проверить':issues}),hide_index=True,width='stretch')
+        from .open_order_forecast_ui import panel as forecast_panel
+        forecast_panel(db,start,end)
         return
     if not result['count']:
         if active_credentials():st.info('За выбранный период нет рассчитанных данных. Нажмите «Обновить». Если загрузка завершится ошибкой, её причина появится выше. Себестоимость загружается один раз в разделе «Товары».')
@@ -147,6 +149,8 @@ def overview(db):
     metric(top[0],'profit','Чистая прибыль · предварительно',_profit(result),tone('profit',result['profit'] if current_known and not result['missing'] and not result['stale_api'] else None))
     metric(top[1],'revenue','Реализация покупателям',cash(result['revenue']) if not result['stale_api'] else 'Нужен пересчёт',tone('revenue',result['revenue'] if current_known else None,prior['revenue'] if prior_known else None),help=comparison_note+(' · '+cash(prior['revenue']) if prior_known else ' · нет данных'))
     metric(top[2],'net','Начислено Ozon',cash(result['net']),tone('net',result['net'] if current_known else None,prior['net'] if prior_known else None),help=comparison_note+(' · '+cash(prior['net']) if prior_known else ' · нет данных'))
+    from .open_order_forecast_ui import panel as forecast_panel
+    forecast_panel(db,start,end)
     from .advertising import drr
     advertising=drr(result['details'])
     from .performance import report as performance_report

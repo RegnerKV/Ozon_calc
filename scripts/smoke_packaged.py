@@ -206,6 +206,41 @@ def verify_compact(page,temp):
 
 
 
+def seed_forecast_orders(db):
+    """Synthetic example: one sale, three open units, two cancelled units."""
+    import json
+    from ozon_profit.seller_api import clean_posting
+    from ozon_profit.core import save_cost
+    save_cost(db,'new-simple','Synthetic open-order item','2026-01-01','50')
+    city='Москва, МО и Дальние регионы';orders=[]
+    for number,sku,article,qty,status in [('one',987,'demo',1,'delivered'),('open-forecast',4242,'new-simple',3,'delivering'),('forecast-cancelled',4242,'new-simple',2,'cancelled')]:
+        p=clean_posting(dict(posting_number=number,status=status,created_at='2026-12-02T00:00:00Z',in_process_at='2026-12-02T00:00:00Z',
+            products=[dict(sku=sku,offer_id=article,quantity=qty,price=dict(amount='150',currency='RUB'))],
+            financial_data=dict(cluster_from=city,cluster_to='Красноярск',products=[dict(product_id=sku,price=200,customer_price=150,currency_code='RUB',customer_currency_code='RUB',commission_percent=23)])), 'fbs')
+        orders.append(p);db.execute('INSERT OR REPLACE INTO api_postings VALUES(?,?,?,?)',(number,'fbs',status,json.dumps(p)))
+    db.execute("INSERT OR REPLACE INTO product_links VALUES('4242','new-simple')")
+    db.execute('INSERT INTO api_order_snapshots(start,end,payload,schemes) VALUES(?,?,?,?)',('2026-12-01','2026-12-04',json.dumps(orders),'fbo,fbs'));db.commit()
+
+
+def verify_forecast(page):
+    from decimal import Decimal as D
+    from ozon_profit import unit_plan_tariffs as tariffs
+    from ozon_profit.presentation import cash
+    page.get_by_test_id('stSidebar').get_by_text('Обзор',exact=True).click()
+    page.get_by_role('combobox',name=re.compile(r'Период$')).click()
+    page.get_by_text('Свои даты',exact=True).click()
+    expect(page.locator('.st-key-kpi_open_forecast_pending [data-testid="stMetricValue"]')).to_have_text('3 шт.',timeout=30000)
+    expected=D('801.862')+3*(D('94.6')-tariffs.rate(tariffs.tier(D(1)),'Москва, МО и Дальние регионы','Красноярск',D(200),'2026-12-02'))
+    expect(page.locator('.st-key-kpi_open_forecast_total [data-testid="stMetricValue"]')).to_have_text(cash(expected),timeout=30000)
+    expect(page.locator('.st-key-kpi_profit [data-testid="stMetricValue"]')).to_have_text('801,86 ₽')
+    panel=page.get_by_test_id('stExpander').filter(has=page.locator('summary',has_text='Заказы, маршруты и условия прогноза'))
+    panel.locator('summary').click()
+    expect(panel.get_by_test_id('stDataFrame')).to_be_visible()
+    page.locator('.st-key-kpi_open_forecast_total').scroll_into_view_if_needed()
+    page.screenshot(path=str(ROOT/'windows-order-forecast.png'),full_page=True)
+    assert page.get_by_test_id('stException').count()==0
+
+
 def main():
     exe=ROOT/'dist'/'OzonProfit'/'OzonProfit.exe'
     temp=Path(tempfile.mkdtemp(prefix='ozon-packaged-'))
@@ -323,7 +358,7 @@ def main():
     # A separate December database exercises the new API projection in the .exe.
     sys.path.insert(0,str(ROOT/'tests'))
     from test_december_finance import stage,fixture
-    source=stage([fixture()])
+    source=stage([fixture()]);seed_forecast_orders(source)
     december=Path(tempfile.mkdtemp(prefix='ozon-december-'))
     db=connect(december/'profit.db');source.backup(db);source.close()
     set_setting(db,'api_on_start','0');set_setting(db,'api_interval','0');db.close()
@@ -343,10 +378,12 @@ def main():
             assert page.get_by_test_id('stException').count()==0
             page.screenshot(path=str(ROOT/'windows-december.png'),full_page=True)
             verify_compact(page,december)
+            verify_forecast(page)
             browser.close()
     finally:stop(process)
     from ozon_profit import unit_store
     db=connect(december/'profit.db');records=unit_store.list_scenarios(db)
+    assert db.execute("SELECT count(*) FROM operations WHERE id LIKE 'open-forecast%'").fetchone()[0]==0
     assert len(records)==2
     assert records[0]['data']['_source_inputs']['Схема']=='FBO ПВЗ'
     assert records[0]['data']['_source_inputs']['Fashion']=='Да'
