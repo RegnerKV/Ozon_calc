@@ -230,7 +230,7 @@ def verify_forecast(page):
     page.get_by_role('combobox',name=re.compile(r'Период$')).click()
     page.get_by_text('Свои даты',exact=True).click()
     expect(page.locator('.st-key-kpi_open_forecast_pending [data-testid="stMetricValue"]')).to_have_text('3 шт.',timeout=30000)
-    expected=D('801.862')+3*(D('94.6')-tariffs.rate(tariffs.tier(D(1)),'Москва, МО и Дальние регионы','Красноярск',D(200),'2026-12-02'))
+    expected=D('801.862')+3*(D('74.6')-tariffs.rate(tariffs.tier(D(1)),'Москва, МО и Дальние регионы','Красноярск',D(200),'2026-12-02'))
     expect(page.locator('.st-key-kpi_open_forecast_total [data-testid="stMetricValue"]')).to_have_text(cash(expected),timeout=30000)
     expect(page.locator('.st-key-kpi_profit [data-testid="stMetricValue"]')).to_have_text('801,86 ₽')
     panel=page.get_by_test_id('stExpander').filter(has=page.locator('summary',has_text='Заказы, маршруты и условия прогноза'))
@@ -265,7 +265,7 @@ def verify_forecast_without_plan(page,folder):
     sidebar=page.get_by_test_id('stSidebar');sidebar.get_by_text('Товары',exact=True).click();sidebar.get_by_text('Обзор',exact=True).click()
     page.get_by_role('combobox',name=re.compile(r'Период$')).click();page.get_by_text('Свои даты',exact=True).click()
     fare=tariffs.rate(tariffs.tier(D(1)),'Москва, МО и Дальние регионы','Красноярск',D(200),'2026-12-02')
-    expected=D('801.862')+3*(D('94.6')-fare)+(D('94.6')-fare-17)
+    expected=D('801.862')+3*(D('74.6')-fare)+(D('74.6')-fare-17)
     expect(page.locator('.st-key-kpi_open_forecast_pending [data-testid="stMetricValue"]')).to_have_text('4 шт.',timeout=30000)
     expect(page.locator('.st-key-kpi_open_forecast_total [data-testid="stMetricValue"]')).to_have_text(cash(expected),timeout=30000)
     expect(page.locator('.st-key-kpi_profit [data-testid="stMetricValue"]')).to_have_text('801,86 ₽')
@@ -277,6 +277,46 @@ def verify_forecast_without_plan(page,folder):
     assert db.execute('SELECT count(*) FROM unit_scenarios WHERE sku=?',('without-plan',)).fetchone()[0]==0
     db.close()
     page.locator('.st-key-kpi_open_forecast_total').scroll_into_view_if_needed();page.screenshot(path=str(ROOT/'windows-order-forecast.png'),full_page=True)
+    assert page.get_by_test_id('stException').count()==0
+
+
+def verify_cuff_buyout_costs(page,folder):
+    """Owner-confirmed group, explicit Ozon buyout assumption and 10% ad reserve."""
+    import json
+    from decimal import Decimal as D
+    from ozon_profit import unit_store,unit_multi,unit_plan,unit_plan_tariffs as tariffs
+    from ozon_profit.presentation import cash
+    db=connect(folder/'profit.db')
+    source=next(r['data'] for r in unit_store.list_scenarios(db) if r['sku']=='new-simple')
+    row={**unit_multi.to_row(source),'Артикул':'кафф_образец','Схема':'FBO','Объём, л':.1,'Вес, кг':.1}
+    unit_store.save(db,unit_plan.freeze(unit_multi.from_row(row,source),source['_plan_settings']),since='2026-01-01')
+    snapshot=db.execute('SELECT id,payload FROM api_order_snapshots ORDER BY id DESC LIMIT 1').fetchone()
+    orders=json.loads(snapshot[1]);p=json.loads(json.dumps(next(q for q in orders if q['posting_number']=='open-forecast')))
+    p['posting_number']='forecast-cuff-buyout';p['products'][0].update(sku=4545,offer_id='кафф_новый',quantity=2,is_marketplace_buyout=True)
+    p['forecast_data']['products'][0]['product_id']=4545;p['forecast_data']['cluster_to_name']='Беларусь';p['forecast_data']['cluster_to']='Беларусь'
+    orders.append(p);db.execute("INSERT OR REPLACE INTO product_links VALUES('4545','кафф_новый')")
+    db.execute('INSERT INTO api_postings VALUES(?,?,?,?)',(p['posting_number'],'fbs',p['status'],json.dumps(p)))
+    db.execute('UPDATE api_order_snapshots SET payload=? WHERE id=?',(json.dumps(orders),snapshot[0]));db.commit()
+    before=[tuple(r) for r in db.execute('SELECT * FROM operations ORDER BY id')];costs=[tuple(r) for r in db.execute('SELECT * FROM costs ORDER BY sku,since')];db.close()
+    sidebar=page.get_by_test_id('stSidebar');sidebar.get_by_text('Товары',exact=True).click();sidebar.get_by_text('Обзор',exact=True).click()
+    page.get_by_role('combobox',name=re.compile(r'Период$')).click();page.get_by_text('Свои даты',exact=True).click()
+    city='Москва, МО и Дальние регионы'
+    fare=tariffs.rate(tariffs.tier(D(1)),city,'Красноярск',D(200),'2026-12-02')
+    belarus=tariffs.rate(tariffs.tier(D('.1')),city,'Беларусь',D(200),'2026-12-02')
+    expected=D('801.862')+4*(D('74.6')-fare)-17+2*(D('74.6')-belarus)-17
+    expect(page.locator('.st-key-kpi_open_forecast_total [data-testid="stMetricValue"]')).to_have_text(cash(expected),timeout=30000)
+    expect(page.locator('.st-key-kpi_open_forecast_pending [data-testid="stMetricValue"]')).to_have_text('6 шт.')
+    expect(page.get_by_text(re.compile('В расчёт включён выкуп Ozon, 2 шт'))).to_be_visible()
+    expect(page.locator('.st-key-kpi_profit [data-testid="stMetricValue"]')).to_have_text('801,86 ₽')
+    panel=page.get_by_test_id('stExpander').filter(has=page.locator('summary',has_text='Какие расходы учтены в прогнозе'))
+    panel.locator('summary').click();expect(panel.get_by_test_id('stDataFrame')).to_be_visible()
+    db=connect(folder/'profit.db')
+    saved=next(r['data'] for r in unit_store.list_scenarios(db) if r['sku']=='кафф_новый')
+    assert saved['E']==.1 and saved['F']==.1 and saved['P']==50
+    assert [tuple(r) for r in db.execute('SELECT * FROM operations ORDER BY id')]==before
+    assert [tuple(r) for r in db.execute('SELECT * FROM costs ORDER BY sku,since')]==costs
+    db.close();page.locator('.st-key-kpi_open_forecast_total').scroll_into_view_if_needed()
+    page.screenshot(path=str(ROOT/'windows-order-forecast.png'),full_page=True)
     assert page.get_by_test_id('stException').count()==0
 
 
@@ -419,6 +459,7 @@ def main():
             verify_compact(page,december)
             verify_forecast(page)
             verify_forecast_without_plan(page,december)
+            verify_cuff_buyout_costs(page,december)
             browser.close()
     finally:stop(process)
     from ozon_profit import unit_store

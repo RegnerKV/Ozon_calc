@@ -24,6 +24,7 @@ def load(db):
 def save(db,settings,rows):
     from .core import set_setting
     if settings.get('fbs_point') not in (None,*POINTS):raise ValueError('Выберите точку сдачи FBS.')
+    if settings.get('extra_unit') is not None and money(settings['extra_unit'])<0:raise ValueError('Прочие расходы не могут быть отрицательными.')
     for key in ('acquiring_pct','lastmile_pct'):
         value=money(settings[key])
         if not 0<=value<=100:raise ValueError('Процент должен быть от 0 до 100.')
@@ -88,7 +89,7 @@ def refresh_dimensions(db,client):
     return len(items)
 
 
-def profile(db,posting,product,saved):
+def profile(db,posting,product,saved,group_common=None):
     """Existing unit fields win; missing fields use declared forecast/API inputs."""
     options=load(db);article=product['offer_id'];base=deepcopy(saved or {})
     row=fields.to_row(base);row['Артикул']=article;notes=[]
@@ -99,6 +100,11 @@ def profile(db,posting,product,saved):
         value=manual.get(key)
         if value is not None:row[label]=value;notes.append(label+' — из параметров прогноза')
         elif key in ('volume_l','weight_kg') and auto.get(key) is not None:row[label]=float(money(auto[key]));notes.append(label+' — из габаритов Ozon')
+    from .unit_groups import fill,is_cuff
+    base,filled=fill(db,article,fields.from_row(row,base),shared=group_common)
+    row=fields.to_row(base)
+    if is_cuff(article) and (filled or base.get('_cuff_group_filled')):
+        notes.append('Пропуски заполнены общими параметрами кафф; общая себестоимость — оценка по сохранённым каффам, индивидуальная имеет приоритет')
     cfg=plan.defaults(posting['forecast_order_day'])
     try:cfg.update(json.loads(get_setting(db,'unit_plan_defaults','{}')))
     except (ValueError,TypeError):pass

@@ -81,6 +81,8 @@ try:
     confirm_existing_costs(db)
     from ozon_profit.unit_store import sync_existing as sync_unit_costs
     sync_unit_costs(db)
+    from ozon_profit.unit_groups import sync as sync_cuff_units
+    sync_cuff_units(db,today())
     ensure_profit(db)
     if not st.session_state.get('_auto_attempted'):
         st.session_state['_auto_attempted']=True

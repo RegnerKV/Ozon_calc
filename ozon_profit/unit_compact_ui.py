@@ -165,6 +165,7 @@ def page(db):
     if '_simple_notice' in st.session_state:status.success(st.session_state.pop('_simple_notice'))
     if '_simple_next_selected' in st.session_state:st.session_state['simple_selected']=st.session_state.pop('_simple_next_selected')
     records=store.list_scenarios(db);positions={r[0]:i for i,r in enumerate(db.execute('SELECT id FROM unit_scenarios ORDER BY updated,id'))}
+    if any(r['data'].get('_cuff_group_filled') for r in records):st.caption('Для каффов пропуски заполнены общими параметрами группы. Объём и вес — по 0,1 из вашей таблицы, если нет иных сохранённых значений. Индивидуальные значения и история себестоимости сохранены.')
     records.sort(key=lambda r:positions.get(r['id'],0));by_id={r['id']:r for r in records}
     variants_notice=st.empty()
     if len(latest_records(records))<len(records):variants_notice.caption('Таблица и Excel показывают последний сохранённый вариант артикула. Другие варианты доступны в карточке и «План / факт».')

@@ -11,6 +11,7 @@ from ozon_profit.core import connect,set_setting,get_setting
 from ozon_profit.open_order_forecast import report
 from test_open_order_forecast import setup,posting,START,END,fingerprint,CITY
 from test_api import client,Response
+from test_december_finance import fixture
 
 
 def as_fbs(db,point=None):
@@ -52,7 +53,7 @@ def test_fbs_fallback_never_replaces_existing_individual_point_or_assumes_free_i
 
 
 def test_new_product_uses_ozon_dimensions_without_requiring_full_unit_plan():
-    db=setup();p=as_fbs(db);db.execute('DELETE FROM unit_scenarios');db.commit()
+    db=setup(actual=[fixture()]);p=as_fbs(db);db.execute('DELETE FROM unit_scenarios');db.commit()
     api,session,_=client([Response({'result':[{'offer_id':'demo','sku':'987','depth':100,'height':100,'width':90,'dimension_unit':'mm','weight':200,'weight_unit':'g','attributes':[{'PRIVATE':'not retained'}]}]})])
     assert inputs.refresh_dimensions(db,api)==1
     assert session.calls[0][1]['json']['filter']['sku']==['987']
@@ -71,7 +72,7 @@ def test_declared_units_are_converted_and_volumetric_weight_is_not_volume():
 
 
 def test_minimal_manual_inputs_and_previous_articles_survive_setting_changes():
-    db=setup();as_fbs(db);db.execute('DELETE FROM unit_scenarios');db.commit()
+    db=setup(actual=[fixture()]);as_fbs(db);db.execute('DELETE FROM unit_scenarios');db.commit()
     inputs.save(db,settings(),[{'Артикул':'demo','Объём, л':.9,'Вес, кг':.2}])
     assert report(db,START,END)['total'] is not None
     inputs.save(db,settings('courier'),[])
@@ -81,7 +82,7 @@ def test_minimal_manual_inputs_and_previous_articles_survive_setting_changes():
 
 
 def test_buyout_false_text_does_not_block_regular_order_and_true_stays_distinct():
-    for flag,known in [('false',True),(False,True),(True,False)]:
+    for flag,known in [('false',True),(False,True),(True,True)]:
         p=posting();p['products'][0]['is_marketplace_buyout']=flag
         result=report(setup([p]),START,END)
         assert (result['total'] is not None)==known

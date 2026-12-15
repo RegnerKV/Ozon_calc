@@ -48,7 +48,7 @@ def test_route_specific_profit_for_quantity_and_no_write_or_cancellation_multipl
     # One 25 RUB last-mile cap for this posting, not 25 per item.
     # Co-invest 800 exceeds commission 700, but source floors + discounts and
     # premium conserve gross profit. Direct fee = route, acquiring 20, cost 300.
-    gross=3*(D(2000)-700-20-expected-300)-25
+    gross=3*(D(2000)-700-20-expected-300-200)-25
     assert abs(r['total']-(gross-3*D(1200)*D('.04')))<D('.0000001')
     assert r['fact']==0 and r['addition']==r['total']
     assert fingerprint(db)==before

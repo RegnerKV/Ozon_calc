@@ -67,6 +67,8 @@ def refresh(db):
     except ApiError:
         set_setting(db,'open_forecast_dimensions_error','Ozon не вернул габариты для всех товаров. Заполните недостающие параметры в блоке прогноза.')
     finally:client.close()
+    from .unit_groups import sync as sync_cuff_units
+    sync_cuff_units(db,today())
     ensure_profit(db)
     from .performance import sync as sync_performance
     from .credentials import CredentialError

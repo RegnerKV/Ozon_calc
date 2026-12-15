@@ -23,6 +23,8 @@ def editor(db,result,end):
         try:saved_defaults=json.loads(get_setting(db,'unit_plan_defaults','{}'))
         except (ValueError,TypeError):pass
         with st.form('forecast_input_form'):
+            approximate=st.checkbox('Приближённо считать выкуп Ozon по обычной модели',value=options.get('approximate_buyout',True),key='forecast_approximate_buyout',help='Условный сценарий обычных удержаний; особые условия выкупа Ozon не подтверждены. Можно отключить и оставить такие строки без расчёта.')
+            extra_unit=st.number_input('Прочие расходы на изделие, ₽ — только если нет истории продаж',min_value=0.,value=float(options['extra_unit']) if options.get('extra_unit') is not None else None,key='forecast_extra_unit',help='Оставьте пустым, чтобы использовать средние начисления. Значение 0 — явное подтверждение отсутствия дополнительных расходов.')
             points=[None]+list(inputs.POINTS)
             point=st.selectbox('Точка сдачи FBS для незаполненных планов',points,index=points.index(options.get('fbs_point')) if options.get('fbs_point') in points else 0,format_func=lambda x:inputs.POINTS.get(x,'Не указана'),key='forecast_fbs_point')
             a,b=st.columns(2)
@@ -37,7 +39,7 @@ def editor(db,result,end):
             submitted=st.form_submit_button('Сохранить параметры прогноза',type='primary')
         if submitted:
             try:
-                inputs.save(db,{'fbs_point':point,'acquiring_pct':acquiring,'lastmile_pct':lastmile},edited)
+                inputs.save(db,{'fbs_point':point,'acquiring_pct':acquiring,'lastmile_pct':lastmile,'approximate_buyout':approximate,'extra_unit':extra_unit},edited)
                 st.session_state['_forecast_inputs_notice']='Параметры прогноза сохранены. Фактические данные и юнитка не изменены.'
                 st.rerun()
             except ValueError as exc:st.error(str(exc))
