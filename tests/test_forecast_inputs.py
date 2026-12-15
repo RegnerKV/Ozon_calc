@@ -89,7 +89,7 @@ def test_buyout_false_text_does_not_block_regular_order_and_true_stays_distinct(
         assert result['rows'][0]['Откуда']==CITY
 
 
-def test_missing_fields_have_clear_ui_placeholders_and_shared_point_can_be_saved(tmp_path,monkeypatch):
+def test_order_amount_cards_do_not_require_forecast_fbs_settings(tmp_path,monkeypatch):
     db=setup();as_fbs(db)
     target=connect(tmp_path/'profit.db');db.backup(target);db.close();target.close()
     monkeypatch.setenv('OZON_PROFIT_DATA_DIR',str(tmp_path))
@@ -98,13 +98,10 @@ def test_missing_fields_have_clear_ui_placeholders_and_shared_point_can_be_saved
     app.date_input(key='period_start').set_value(date.fromisoformat(START));app.date_input(key='period_end').set_value(date.fromisoformat(END)).run()
     assert not app.exception
     frame=next(d.value for d in app.dataframe if 'Отправление' in d.value.columns)
-    assert frame.iloc[0]['Прибыль при выкупе, ₽ (оценка)']=='Нет данных'
-    assert frame.iloc[0]['Откуда']==CITY
-    app.selectbox(key='forecast_fbs_point').set_value('pvz')
-    next(b for b in app.button if b.label=='Сохранить параметры прогноза').click().run()
-    assert not app.exception
-    assert next(m.value for m in app.metric if m.label=='Прогноз прибыли при 100% выкупе')!='Недостаточно данных'
-    stored=connect(tmp_path/'profit.db');assert inputs.load(stored)['fbs_point']=='pvz';stored.close()
+    assert frame.iloc[0]['Цена покупателя / оценка, ₽']=='1 200,00 ₽'
+    assert not any('Прогноз прибыли' in m.label for m in app.metric)
+    assert next(m.value for m in app.metric if m.label=='Сумма заказов: свыше 300 ₽')=='1 200,00 ₽'
+    stored=connect(tmp_path/'profit.db');assert inputs.load(stored)['fbs_point'] is None;stored.close()
 
 
 def test_failed_dimension_download_preserves_existing_cache_and_financials():

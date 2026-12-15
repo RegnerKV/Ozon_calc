@@ -170,7 +170,7 @@ def test_explicit_acquiring_precharge_is_replaced_but_storage_remains_in_fact():
         assert r['total']==plain['total']-5
 
 
-def test_forecast_panel_shows_actual_separately_and_counts_quantities(tmp_path,monkeypatch):
+def test_order_amount_cards_replace_forecast_without_changing_actuals(tmp_path,monkeypatch):
     from streamlit.testing.v1 import AppTest
     source=setup([posting(qty=3),posting('one',status='delivered')],[fixture()])
     expected=report(source,START,END)
@@ -182,11 +182,11 @@ def test_forecast_panel_shows_actual_separately_and_counts_quantities(tmp_path,m
     app.date_input(key='period_end').set_value(date.fromisoformat(END)).run()
     assert not app.exception
     from ozon_profit.presentation import cash
-    assert next(m.value for m in app.metric if m.label=='Прогноз прибыли при 100% выкупе')==cash(expected['total'])
+    assert not any('Прогноз прибыли' in m.label for m in app.metric)
+    assert next(m.value for m in app.metric if m.label=='Сумма заказов: свыше 300 ₽')=='4 800,00 ₽'
     assert next(m.value for m in app.metric if m.label=='Чистая прибыль · предварительно')==cash(expected['fact'])
-    assert next(m.value for m in app.metric if m.label=='Осталось выкупить / учесть, шт.')=='3 шт.'
     frame=next(d.value for d in app.dataframe if 'Отправление' in d.value.columns)
-    assert len(frame)==1 and frame.iloc[0]['К выкупу, шт.']=='3'
+    assert len(frame)==2 and frame.iloc[0]['Количество, шт.']==3
     assert app.sidebar.radio[0].options==['Обзор','Товары','План продаж','Юнит-экономика','План / факт','Настройки']
 
 

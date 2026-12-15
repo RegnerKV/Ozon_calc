@@ -205,7 +205,7 @@ def test_each_auxiliary_category_has_an_observed_mean_and_a_store_fallback(label
     if category=='intake':assert category not in forecast_expenses.quote(stats,'new','FBS',{})[0]
 
 
-def test_ui_discloses_buyout_and_costs_and_allows_disabling_the_assumption(tmp_path,monkeypatch):
+def test_buyout_order_is_priced_without_the_removed_profit_controls(tmp_path,monkeypatch):
     from streamlit.testing.v1 import AppTest
     from ozon_profit.core import connect
     p=posting(article='кафф_новый',sku=988);p['products'][0]['is_marketplace_buyout']=True
@@ -216,12 +216,9 @@ def test_ui_discloses_buyout_and_costs_and_allows_disabling_the_assumption(tmp_p
     app.selectbox(key='overview_period').set_value('Свои даты').run()
     app.date_input(key='period_start').set_value(date.fromisoformat(START));app.date_input(key='period_end').set_value(date.fromisoformat(END)).run()
     assert not app.exception
-    assert any('В расчёт включён выкуп Ozon, 1 шт.' in w.value for w in app.warning)
+    assert not any('В расчёт включён выкуп Ozon' in w.value for w in app.warning)
+    assert not any('Прогноз прибыли' in m.label for m in app.metric)
     frame=next(d.value for d in app.dataframe if 'Отправление' in d.value.columns)
-    assert frame.iloc[0]['Реклама — резерв 10%, ₽']=='200,00 ₽'
-    assert frame.iloc[0]['Комиссия после соинвеста, ₽']!='Нет данных'
-    app.checkbox(key='forecast_approximate_buyout').set_value(False)
-    next(b for b in app.button if b.label=='Сохранить параметры прогноза').click().run()
-    assert not app.exception
-    assert next(m.value for m in app.metric if m.label=='Прогноз прибыли при 100% выкупе')=='Недостаточно данных'
+    assert frame.iloc[0]['Сумма, ₽']=='1 200,00 ₽'
+    assert next(m.value for m in app.metric if m.label=='Сумма заказов: свыше 300 ₽')=='1 200,00 ₽'
     stored=connect(tmp_path/'profit.db');assert not stored.execute("SELECT 1 FROM costs WHERE sku='кафф_новый'").fetchone();stored.close()

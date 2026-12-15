@@ -1,7 +1,9 @@
-"""Allowlisted, non-personal order fields used only by the open-order estimate."""
+"""Allowlisted, non-personal posting prices and route fields."""
+from decimal import Decimal
 
 
 def _scalar(value):
+    if isinstance(value,Decimal):return str(value) if value.is_finite() else None
     return value if isinstance(value,(str,int,float)) and not isinstance(value,bool) else None
 
 

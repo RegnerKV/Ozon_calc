@@ -19,6 +19,7 @@ PRODUCT_INFO='/v3/product/info/list'
 PRODUCT_LIST='/v3/product/list'
 CLUSTERS='/v2/cluster/list'
 PRODUCT_ATTRIBUTES='/v4/product/info/attributes'
+FBO_GET='/v2/posting/fbo/get'
 ENDPOINTS={'finance':'/v1/finance/accrual/by-day','types':'/v1/finance/accrual/types','fbo':'/v3/posting/fbo/list','fbs':'/v4/posting/fbs/list'}
 
 
@@ -115,7 +116,7 @@ class SellerClient:
         return re.sub(r'\s+',' ',text).strip()[:600]
 
     def post(self,endpoint,payload):
-        if endpoint not in (*ENDPOINTS.values(),PRODUCT_INFO,PRODUCT_LIST,CLUSTERS,PRODUCT_ATTRIBUTES):raise ApiError('Недопустимый метод API')
+        if endpoint not in (*ENDPOINTS.values(),PRODUCT_INFO,PRODUCT_LIST,CLUSTERS,PRODUCT_ATTRIBUTES,FBO_GET):raise ApiError('Недопустимый метод API')
         for attempt in range(4):
             try:
                 response=self.session.post(BASE+endpoint,json=payload,
@@ -256,6 +257,15 @@ class SellerClient:
                         raise ApiError('Один SKU сопоставлен разным артикулам')
                     products[sku]=record
         return list(products.values())
+
+    def fbo_price_details(self,number):
+        from .posting_forecast_data import details
+        raw=self.post(FBO_GET,{'posting_number':number,'with':{'financial_data':True,'analytics_data':False,'legal_info':False}})
+        posting=raw.get('result')
+        if not isinstance(posting,dict) or posting.get('posting_number')!=number:raise ApiError('Не совпал номер детализации FBO.')
+        finance=posting.get('financial_data')
+        if not isinstance(finance,dict) or not isinstance(finance.get('products'),list):raise ApiError('Нет финансовой детализации FBO.')
+        return details(posting,'fbo')['products']
 
     def forecast_dimensions(self,requested):
         from .forecast_inputs import dimensions
