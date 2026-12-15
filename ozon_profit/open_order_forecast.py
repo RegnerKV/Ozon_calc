@@ -65,15 +65,18 @@ def _cost(db,sku,day):
 
 def estimate(db,posting,product,data,day):
     """One ordered unit at 100% buyout; exact observed route, no demand weights."""
-    if product.get('is_marketplace_buyout'):raise ValueError('Выкуп Ozon требует отдельных условий: обычный покупательский тариф не подтверждён.')
-    if not data:raise ValueError('Нет сохранённой плановой юнит-экономики (нужны объём и условия).')
+    flag=product.get('is_marketplace_buyout')
+    if flag is True or isinstance(flag,str) and flag.strip().lower()=='true':raise ValueError('Выкуп Ozon требует отдельных условий: обычный покупательский тариф не подтверждён.')
+    if flag is not None and flag is not False and not (isinstance(flag,str) and flag.strip().lower()=='false'):raise ValueError('Не распознан признак выкупа Ozon; обычные условия не подтверждены.')
+    from .forecast_inputs import profile,POINTS
+    data,profile_notes=profile(db,posting,product,data)
     details=posting.get('forecast_data') or {}
     if not details.get('version'):raise ValueError('Нажмите «Обновить»: в сохранённых заказах ещё нет кластеров и финансовых данных для прогноза.')
     origin=_cluster(details.get('cluster_from_name') or details.get('cluster_from'),tariffs.origins())
     dest=_cluster(details.get('cluster_to_name') or details.get('cluster_to'),tariffs.clusters())
     matches=[p for p in details.get('products',[]) if str(p.get('product_id'))==str(product.get('sku'))]
     if len(matches)>1:raise ValueError('Неоднозначная цена SKU в отправлении.')
-    financial=matches[0] if matches else {};row=fields.to_row(data);notes=[]
+    financial=matches[0] if matches else {};row=fields.to_row(data);notes=list(profile_notes)
     api_price=financial.get('price') is not None
     price=financial.get('price')
     if price is None:
@@ -98,6 +101,7 @@ def estimate(db,posting,product,data,day):
     if posting.get('schema') not in ('fbo','fbs'):raise ValueError('Неизвестна схема FBO / FBS.')
     scheme='FBS' if posting['schema']=='fbs' else row['Схема']
     if scheme not in ('FBO','FBO ПВЗ','FBS') or (posting['schema']=='fbo' and scheme=='FBS'):raise ValueError('Схема в плане не совпадает с отправлением.')
+    if scheme=='FBS' and cfg.get('fbs_point') not in POINTS:raise ValueError('Укажите общую точку сдачи FBS в параметрах прогноза.')
     volume=_number(row['Объём, л'],'объёма товара в упаковке')
     forward=tariffs.rate(tariffs.tier(volume),origin,dest,price,posting['forecast_order_day'])
     cost,estimated=_cost(db,product['offer_id'],day)
@@ -226,7 +230,11 @@ def report(db,start,end):
             if key in returned and not sold[key]:
                 reasons.append('Есть возврат без исходной продажи: '+number+' / '+sku);pending+=product['quantity'];rows.append({'Отправление':number,'Артикул':sku,'К выкупу, шт.':None,'Что проверить':reasons[-1]});continue
             pending+=qty
-            row={'Отправление':number,'Артикул':sku,'К выкупу, шт.':int(qty) if qty==qty.to_integral_value() else None,'Откуда':None,'Куда':None,'Прямая логистика, ₽':None,'Ожидается до налога, ₽':None,'Что проверить':''}
+            row={'Отправление':number,'Артикул':sku,'К выкупу, шт.':int(qty) if qty==qty.to_integral_value() else None,'Откуда':None,'Куда':None,'Прямая логистика, ₽':None,'Ожидается до налога, ₽':None,'Прибыль при выкупе, ₽ (оценка)':None,'Что проверить':''}
+            details=p.get('forecast_data') or {}
+            for label,keyname,options in (('Откуда','cluster_from',tariffs.origins()),('Куда','cluster_to',tariffs.clusters())):
+                try:row[label]=_cluster(details.get(keyname+'_name') or details.get(keyname),options)
+                except ValueError:pass
             try:
                 if key in unresolved_sales:raise ValueError('Есть начисление продажи / возврата без подтверждённого количества. Повторный выкуп не прогнозируется.')
                 if product.get('forecast_composition_issue'):raise ValueError('Неоднозначные цены / SKU одного артикула в отправлении.')

@@ -241,6 +241,45 @@ def verify_forecast(page):
     assert page.get_by_test_id('stException').count()==0
 
 
+def verify_forecast_without_plan(page,folder):
+    """Owner's missing-FBS case: no unit scenario, declared API dimensions."""
+    import json
+    from decimal import Decimal as D
+    from ozon_profit.core import save_cost
+    from ozon_profit.presentation import cash
+    from ozon_profit.forecast_inputs import dimensions
+    from ozon_profit import unit_plan_tariffs as tariffs
+    db=connect(folder/'profit.db')
+    snapshot=db.execute('SELECT id,payload FROM api_order_snapshots ORDER BY id DESC LIMIT 1').fetchone()
+    orders=json.loads(snapshot[1]);p=json.loads(json.dumps(next(q for q in orders if q['posting_number']=='open-forecast')))
+    p['posting_number']='forecast-without-plan';p['products'][0].update(sku=4343,offer_id='without-plan',quantity=1)
+    p['forecast_data']['products'][0]['product_id']=4343;orders.append(p)
+    save_cost(db,'without-plan','Synthetic item without unit scenario','2026-01-01','50')
+    db.execute("INSERT OR REPLACE INTO product_links VALUES('4343','without-plan')")
+    db.execute('INSERT INTO api_postings VALUES(?,?,?,?)',(p['posting_number'],'fbs',p['status'],json.dumps(p)))
+    db.execute('UPDATE api_order_snapshots SET payload=? WHERE id=?',(json.dumps(orders),snapshot[0]))
+    db.execute('CREATE TABLE IF NOT EXISTS forecast_dimensions(article TEXT PRIMARY KEY,payload TEXT NOT NULL,updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)')
+    value=dimensions(dict(depth=10,height=10,width=9,dimension_unit='cm',weight=200,weight_unit='g'))
+    db.execute('INSERT INTO forecast_dimensions(article,payload) VALUES(?,?)',('without-plan',json.dumps(value)))
+    db.commit();before=[tuple(r) for r in db.execute('SELECT * FROM operations ORDER BY id')];db.close()
+    sidebar=page.get_by_test_id('stSidebar');sidebar.get_by_text('Товары',exact=True).click();sidebar.get_by_text('Обзор',exact=True).click()
+    page.get_by_role('combobox',name=re.compile(r'Период$')).click();page.get_by_text('Свои даты',exact=True).click()
+    fare=tariffs.rate(tariffs.tier(D(1)),'Москва, МО и Дальние регионы','Красноярск',D(200),'2026-12-02')
+    expected=D('801.862')+3*(D('94.6')-fare)+(D('94.6')-fare-17)
+    expect(page.locator('.st-key-kpi_open_forecast_pending [data-testid="stMetricValue"]')).to_have_text('4 шт.',timeout=30000)
+    expect(page.locator('.st-key-kpi_open_forecast_total [data-testid="stMetricValue"]')).to_have_text(cash(expected),timeout=30000)
+    expect(page.locator('.st-key-kpi_profit [data-testid="stMetricValue"]')).to_have_text('801,86 ₽')
+    expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
+    config=page.get_by_test_id('stExpander').filter(has=page.locator('summary',has_text='Параметры прогноза: FBS'))
+    expect(config.get_by_test_id('stSelectbox').filter(has_text='Точка сдачи FBS для незаполненных планов')).to_contain_text('ПВЗ / ППЗ')
+    db=connect(folder/'profit.db')
+    assert [tuple(r) for r in db.execute('SELECT * FROM operations ORDER BY id')]==before
+    assert db.execute('SELECT count(*) FROM unit_scenarios WHERE sku=?',('without-plan',)).fetchone()[0]==0
+    db.close()
+    page.locator('.st-key-kpi_open_forecast_total').scroll_into_view_if_needed();page.screenshot(path=str(ROOT/'windows-order-forecast.png'),full_page=True)
+    assert page.get_by_test_id('stException').count()==0
+
+
 def main():
     exe=ROOT/'dist'/'OzonProfit'/'OzonProfit.exe'
     temp=Path(tempfile.mkdtemp(prefix='ozon-packaged-'))
@@ -379,6 +418,7 @@ def main():
             page.screenshot(path=str(ROOT/'windows-december.png'),full_page=True)
             verify_compact(page,december)
             verify_forecast(page)
+            verify_forecast_without_plan(page,december)
             browser.close()
     finally:stop(process)
     from ozon_profit import unit_store

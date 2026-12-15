@@ -18,6 +18,7 @@ BASE='https://api-seller.ozon.ru'
 PRODUCT_INFO='/v3/product/info/list'
 PRODUCT_LIST='/v3/product/list'
 CLUSTERS='/v2/cluster/list'
+PRODUCT_ATTRIBUTES='/v4/product/info/attributes'
 ENDPOINTS={'finance':'/v1/finance/accrual/by-day','types':'/v1/finance/accrual/types','fbo':'/v3/posting/fbo/list','fbs':'/v4/posting/fbs/list'}
 
 
@@ -114,7 +115,7 @@ class SellerClient:
         return re.sub(r'\s+',' ',text).strip()[:600]
 
     def post(self,endpoint,payload):
-        if endpoint not in (*ENDPOINTS.values(),PRODUCT_INFO,PRODUCT_LIST,CLUSTERS):raise ApiError('Недопустимый метод API')
+        if endpoint not in (*ENDPOINTS.values(),PRODUCT_INFO,PRODUCT_LIST,CLUSTERS,PRODUCT_ATTRIBUTES):raise ApiError('Недопустимый метод API')
         for attempt in range(4):
             try:
                 response=self.session.post(BASE+endpoint,json=payload,
@@ -255,6 +256,29 @@ class SellerClient:
                         raise ApiError('Один SKU сопоставлен разным артикулам')
                     products[sku]=record
         return list(products.values())
+
+    def forecast_dimensions(self,requested):
+        from .forecast_inputs import dimensions
+        result={};skus=sorted(requested)
+        for offset in range(0,len(skus),100):
+            chunk=skus[offset:offset+100];articles={requested[s] for s in chunk};cursor='';seen=set()
+            for _ in range(1000):
+                raw=self.post(PRODUCT_ATTRIBUTES,{'filter':{'sku':chunk,'visibility':'ALL'},'limit':100,'last_id':cursor})
+                items=raw.get('result') if isinstance(raw,dict) else None
+                if not isinstance(items,list):raise ApiError('Не распознаны габариты товаров Ozon.')
+                for item in items:
+                    if not isinstance(item,dict):raise ApiError('Не распознана запись габаритов Ozon.')
+                    article=item.get('offer_id')
+                    if article not in articles:raise ApiError('Габариты получены для другого артикула.')
+                    value=dimensions(item)
+                    if article in result and result[article]!=value:raise ApiError('Ozon вернул противоречивые габариты артикула.')
+                    result[article]=value
+                next_id=raw.get('last_id')
+                if len(items)<100 or not next_id:break
+                if next_id in seen:raise ApiError('Курсор габаритов не продвигается.')
+                seen.add(next_id);cursor=next_id
+            else:raise ApiError('Слишком много страниц габаритов.')
+        return result
 
     def cluster_names(self):
         if self._clusters is not None:return self._clusters

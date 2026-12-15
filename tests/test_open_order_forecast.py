@@ -186,7 +186,7 @@ def test_forecast_panel_shows_actual_separately_and_counts_quantities(tmp_path,m
     assert next(m.value for m in app.metric if m.label=='Чистая прибыль · предварительно')==cash(expected['fact'])
     assert next(m.value for m in app.metric if m.label=='Осталось выкупить / учесть, шт.')=='3 шт.'
     frame=next(d.value for d in app.dataframe if 'Отправление' in d.value.columns)
-    assert len(frame)==1 and frame.iloc[0]['К выкупу, шт.']==3
+    assert len(frame)==1 and frame.iloc[0]['К выкупу, шт.']=='3'
     assert app.sidebar.radio[0].options==['Обзор','Товары','План продаж','Юнит-экономика','План / факт','Настройки']
 
 

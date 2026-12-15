@@ -58,6 +58,15 @@ def refresh(db):
         except ApiError:
             result['catalog_warning']='Не все товары каталога обновлены; загруженные продажи сохранены.'
         finally:client.close()
+    from .forecast_inputs import refresh_dimensions
+    from .seller_api import SellerClient
+    pair=active_credentials();client=SellerClient(*pair)
+    try:
+        refresh_dimensions(db,client)
+        set_setting(db,'open_forecast_dimensions_error','')
+    except ApiError:
+        set_setting(db,'open_forecast_dimensions_error','Ozon не вернул габариты для всех товаров. Заполните недостающие параметры в блоке прогноза.')
+    finally:client.close()
     ensure_profit(db)
     from .performance import sync as sync_performance
     from .credentials import CredentialError
