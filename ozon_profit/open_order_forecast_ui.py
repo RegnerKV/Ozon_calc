@@ -28,7 +28,7 @@ def panel(db,start,end):
     if calculated:
         with st.expander('Какие расходы учтены в прогнозе'):
             st.caption('На рассчитанные оставшиеся единицы; уже проведённые суммы входят в факт, поэтому расходы здесь не нужно повторно вычитать из итоговой карточки. Прибыль учитывает все эти статьи.')
-            st.dataframe(pd.DataFrame([{'Статья':c,'Сумма':cash(sum(r[c] for r in calculated)) if all(r.get(c) is not None for r in calculated) else 'Нет данных'} for c in cost_columns]),hide_index=True,width='stretch',height=355)
+            st.table(pd.DataFrame([{'Статья':c,'Сумма':cash(sum(r[c] for r in calculated)) if all(r.get(c) is not None for r in calculated) else 'Нет данных'} for c in cost_columns]))
     from .forecast_inputs_ui import editor
     editor(db,result,end)
     with st.expander('Заказы, маршруты и условия прогноза',expanded=result['total'] is None):

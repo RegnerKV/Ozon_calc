@@ -315,7 +315,7 @@ def verify_cuff_buyout_costs(page,folder):
     expect(page.get_by_text(re.compile('В расчёт включён выкуп Ozon, 2 шт'))).to_be_visible()
     expect(page.locator('.st-key-kpi_profit [data-testid="stMetricValue"]')).to_have_text('801,86 ₽')
     panel=page.get_by_test_id('stExpander').filter(has=page.locator('summary',has_text='Какие расходы учтены в прогнозе'))
-    panel.locator('summary').click();expect(panel.get_by_test_id('stDataFrame')).to_be_visible()
+    panel.locator('summary').click();expect(panel.get_by_test_id('stTable')).to_be_visible()
     db=connect(folder/'profit.db')
     saved=next(r['data'] for r in unit_store.list_scenarios(db) if r['sku']=='кафф_новый')
     assert saved['E']==.1 and saved['F']==.1 and saved['P']==50
