@@ -326,6 +326,26 @@ def verify_cuff_buyout_costs(page,folder):
     assert page.get_by_test_id('stException').count()==0
 
 
+def verify_persisted_forecast_units(db):
+    from ozon_profit import unit_store
+    records=unit_store.list_scenarios(db)
+    assert db.execute("SELECT count(*) FROM operations WHERE id LIKE 'open-forecast%'").fetchone()[0]==0
+    assert {r['sku'] for r in records}=={'demo','new-simple','кафф_образец','кафф_новый'}
+    assert len(records)==4
+    cuff=next(r['data'] for r in records if r['sku']=='кафф_новый')
+    assert cuff['E']==.1 and cuff['F']==.1 and cuff['P']==50
+    assert cuff['_cuff_group_filled']
+    assert not db.execute("SELECT 1 FROM costs WHERE sku='кафф_новый'").fetchone()
+    assert records[0]['data']['_source_inputs']['Схема']=='FBO ПВЗ'
+    assert records[0]['data']['_source_inputs']['Fashion']=='Да'
+    assert records[0]['data']['_source_inputs']['Комиссия, %']==30
+    assert records[0]['data']['_plan_model']=='tariff-plan-2026-12-v1'
+    assert records[0]['data']['_plan_values']['profit'] is not None
+    assert records[1]['data']['_source_inputs']['Доупаковка']=='Нет (0 ₽)'
+    for sku,cost in [('demo',100),('new-simple',50)]:
+        assert float(db.execute('SELECT amount FROM costs WHERE sku=? ORDER BY since DESC',(sku,)).fetchone()[0])==cost
+
+
 def main():
     exe=ROOT/'dist'/'OzonProfit'/'OzonProfit.exe'
     temp=Path(tempfile.mkdtemp(prefix='ozon-packaged-'))
@@ -470,16 +490,7 @@ def main():
     finally:stop(process)
     from ozon_profit import unit_store
     db=connect(december/'profit.db');records=unit_store.list_scenarios(db)
-    assert db.execute("SELECT count(*) FROM operations WHERE id LIKE 'open-forecast%'").fetchone()[0]==0
-    assert len(records)==2
-    assert records[0]['data']['_source_inputs']['Схема']=='FBO ПВЗ'
-    assert records[0]['data']['_source_inputs']['Fashion']=='Да'
-    assert records[0]['data']['_source_inputs']['Комиссия, %']==30
-    assert records[0]['data']['_plan_model']=='tariff-plan-2026-12-v1'
-    assert records[0]['data']['_plan_values']['profit'] is not None
-    assert records[1]['data']['_source_inputs']['Доупаковка']=='Нет (0 ₽)'
-    for sku,cost in [('demo',100),('new-simple',50)]:
-        assert float(db.execute('SELECT amount FROM costs WHERE sku=? ORDER BY since DESC',(sku,)).fetchone()[0])==cost
+    verify_persisted_forecast_units(db)
     db.close()
     # Reopen the real executable: the source choices and costs must survive.
     process,url=launch(exe,dec_env)
