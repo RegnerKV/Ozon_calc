@@ -1,3 +1,4 @@
+from ui_harness import archived_unit_app
 """Missing logistics recovery preserves live inputs and historical costs."""
 from copy import deepcopy
 from io import BytesIO
@@ -91,7 +92,7 @@ def test_shared_changes_patch_saved_rates_and_missing_logistics_has_actionable_r
 def test_table_common_edit_recalculates_saved_plans_without_writing_until_save(tmp_path,monkeypatch):
     monkeypatch.setenv('OZON_PROFIT_DATA_DIR',str(tmp_path))
     db=connect(tmp_path/'profit.db');first=recovery();store.save(db,first)
-    app=AppTest.from_file('app.py',default_timeout=30).run()
+    app=archived_unit_app().run()
     app.sidebar.radio[0].set_value('Юнит-экономика').run()
     app.radio(key='simple_mode').set_value('Таблица товаров').run()
     old=store.list_scenarios(db)[0]['data']

@@ -13,3 +13,21 @@ init_tables(db)
 {function}(db)
 db.close()
 ''',default_timeout=20)
+
+
+def archived_unit_app():
+    """Exercise retained calculator components without exposing them in the app."""
+    return AppTest.from_string('''import streamlit as st
+from ozon_profit.core import connect
+from ozon_profit.seller_api import init_tables
+from ozon_profit.ui_pages import ensure_profit
+st.set_page_config(layout='wide')
+db=connect();init_tables(db);ensure_profit(db)
+page=st.sidebar.radio('Архивный раздел',['Юнит-экономика','План / факт'])
+if page=='Юнит-экономика':
+    from ozon_profit.unit_ui import page as show
+else:
+    from ozon_profit.unit_compare_ui import page as show
+show(db)
+db.close()
+''',default_timeout=30)

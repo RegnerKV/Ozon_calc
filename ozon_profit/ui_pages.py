@@ -67,8 +67,6 @@ def refresh(db):
     except ApiError:
         result['order_prices_warning']=True
     finally:client.close()
-    from .unit_groups import sync as sync_cuff_units
-    sync_cuff_units(db,today())
     ensure_profit(db)
     from .performance import sync as sync_performance
     from .credentials import CredentialError
@@ -309,7 +307,9 @@ def overview(db):
 
 def products_page(db):
     from .catalog import import_library
+    from . import product_costs
     st.header('Товары и себестоимость')
+    if '_product_cost_notice' in st.session_state:st.success(st.session_state.pop('_product_cost_notice'))
     st.caption('Для товаров без собственной стоимости применяется себестоимость подвески «Рыба» с упаковкой — принятая вами стоимость для расчёта. Своя стоимость товара имеет приоритет.')
     total=db.execute('SELECT count(DISTINCT sku) FROM costs').fetchone()[0]
     st.caption(f'Стоимость сохранена для {total} товаров. Загружать файл повторно не нужно.')
@@ -323,31 +323,25 @@ def products_page(db):
                 ensure_profit(db)
                 st.success(f'Сохранено изделий: {count}. Таблица будет использоваться для новых товаров автоматически.')
             except ValueError as exc:st.error(str(exc))
-    rows=[]
-    for p in db.execute('SELECT * FROM products ORDER BY name'):
-        c=db.execute('SELECT * FROM costs WHERE sku=? AND since<=? ORDER BY since DESC LIMIT 1',(p['sku'],str(today()))).fetchone()
-        rows.append({'sku':p['sku'],'name':p['name'],'amount':c['amount'] if c else '', 'note':c['note'] if c else ''})
+    rows=product_costs.rows(db,today())
     if rows:
         when=st.date_input('Новые значения действуют с',today(),key='edit_cost_since',format='DD.MM.YYYY')
-        st.caption('Изменение сохраняется с выбранной даты; прежняя стоимость остаётся в истории.')
-        edited=st.data_editor(pd.DataFrame(rows),hide_index=True,width='stretch',disabled=['sku'],key='product_editor',column_config={
+        st.caption('Новая стоимость применяется с выбранной даты и заменяет прежние значения после неё. История до этой даты сохраняется. Если сумма уже верная и нужно изменить только дату её действия, отметьте «Применить» у нужных товаров.')
+        editor_key='product_editor_'+str(st.session_state.get('_product_cost_revision',0))
+        edited=st.data_editor(pd.DataFrame(rows),hide_index=True,width='stretch',disabled=['sku','since'],key=editor_key,column_config={
+            'apply':st.column_config.CheckboxColumn('Применить'),
             'sku':st.column_config.TextColumn('Артикул'),'name':st.column_config.TextColumn('Изделие'),
             'amount':st.column_config.TextColumn('С упаковкой, ₽'),
-            'note':st.column_config.TextColumn('Примечание')})
-        if st.button('Сохранить изменения',type='primary'):
+            'note':st.column_config.TextColumn('Примечание'),'since':st.column_config.TextColumn('Запись от')})
+        if st.button('Сохранить изменения',type='primary',key='save_product_changes'):
             try:
-                changes=[]
-                for old,new in zip(rows,edited.to_dict('records')):
-                    if old==new:continue
-                    if not new['name'].strip() or new['amount']=='':raise ValueError('Укажите название и стоимость изменённого товара')
-                    value=money(new['amount'])
-                    if value<0:raise ValueError('Стоимость не может быть отрицательной')
-                    changes.append((new,value))
-                with db:
-                    for new,value in changes:
-                        db.execute('UPDATE products SET name=? WHERE sku=?',(new['name'],new['sku']))
-                        db.execute('INSERT OR REPLACE INTO costs VALUES(?,?,?,?,?)',(new['sku'],str(when),str(value),0,new['note']))
-                ensure_profit(db);st.success('Изменения сохранены')
+                count=product_costs.save_changes(db,rows,edited.to_dict('records'),when)
+                if count:
+                    ensure_profit(db)
+                    st.session_state['_product_cost_notice']=f'Сохранено товаров: {count}. Себестоимость действует с {when:%d.%m.%Y}; «Обзор» пересчитается при открытии.'
+                    st.session_state['_product_cost_revision']=st.session_state.get('_product_cost_revision',0)+1
+                    st.rerun()
+                else:st.info('Нет изменений. Чтобы применить ту же стоимость с другой даты, отметьте «Применить» у нужных товаров.')
             except ValueError as exc:st.error(str(exc))
     with st.expander('Добавить товар вручную'):
         with st.form('cost'):
@@ -355,7 +349,7 @@ def products_page(db):
             amount=st.text_input('Стоимость с упаковкой, ₽','0')
             effective=st.date_input('Действует с',today(),key='manual_cost_since',format='DD.MM.YYYY');note=st.text_input('Примечание')
             if st.form_submit_button('Сохранить'):
-                try:save_cost(db,sku,name,effective,amount,False,note);ensure_profit(db);st.success('Товар сохранён')
+                try:product_costs.save_manual(db,sku,name,effective,amount,note);ensure_profit(db);st.success('Товар сохранён')
                 except ValueError as exc:st.error(str(exc))
     with st.expander('История изменений стоимости'):
         st.dataframe(pd.read_sql_query('SELECT p.name AS Изделие,c.sku AS Артикул,c.since AS "С даты",c.amount AS Стоимость FROM costs c JOIN products p USING(sku) ORDER BY c.since DESC',db),hide_index=True,width='stretch')

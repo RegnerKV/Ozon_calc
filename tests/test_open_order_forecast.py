@@ -187,7 +187,7 @@ def test_order_amount_cards_replace_forecast_without_changing_actuals(tmp_path,m
     assert next(m.value for m in app.metric if m.label=='Чистая прибыль · предварительно')==cash(expected['fact'])
     frame=next(d.value for d in app.dataframe if 'Отправление' in d.value.columns)
     assert len(frame)==2 and frame.iloc[0]['Количество, шт.']==3
-    assert app.sidebar.radio[0].options==['Обзор','Товары','План продаж','Юнит-экономика','План / факт','Настройки']
+    assert app.sidebar.radio[0].options==['Обзор','Товары','План продаж','Настройки']
 
 
 def test_fbs_multi_unit_acceptance_and_sorting_are_once_per_posting():

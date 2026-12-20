@@ -1,3 +1,4 @@
+from ui_harness import archived_unit_app
 from io import BytesIO
 from copy import deepcopy
 from decimal import Decimal as D
@@ -157,7 +158,7 @@ def test_missing_history_no_fabricated_profit_but_manual_assumptions_are_possibl
 
 def test_source_ui_calculates_buyer_and_upserts_not_duplicates(tmp_path,monkeypatch):
     monkeypatch.setenv('OZON_PROFIT_DATA_DIR',str(tmp_path))
-    app=AppTest.from_file('app.py',default_timeout=30).run()
+    app=archived_unit_app().run()
     app.sidebar.radio[0].set_value('Юнит-экономика').run()
     assert not app.toggle
     assert len(app.text_input)==1

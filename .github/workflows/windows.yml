@@ -46,9 +46,7 @@ jobs:
             windows-smoke.png
             windows-dashboard.png
             windows-december.png
-            windows-unit.png
-            windows-unit-table.png
-            windows-unit-comparison.png
+            windows-costs.png
             windows-order-amounts.png
           if-no-files-found: ignore
   release:

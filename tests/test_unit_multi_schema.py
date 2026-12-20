@@ -1,3 +1,4 @@
+from ui_harness import archived_unit_app
 """The supplied multi-article workbook is the input contract, including choices."""
 from io import BytesIO
 import json
@@ -86,7 +87,7 @@ def test_legacy_mapping_only_uses_known_values_and_converts_units():
 
 def test_card_and_bulk_editor_use_identical_choices_and_persist_them(tmp_path,monkeypatch):
     monkeypatch.setenv('OZON_PROFIT_DATA_DIR',str(tmp_path))
-    app=AppTest.from_file('app.py',default_timeout=30).run()
+    app=archived_unit_app().run()
     app.sidebar.radio[0].set_value('Юнит-экономика').run()
     for field,options in OPTIONS.items():
         widget=next(w for w in app.selectbox if w.label==field)
@@ -102,7 +103,7 @@ def test_card_and_bulk_editor_use_identical_choices_and_persist_them(tmp_path,mo
     edited={field:values[0] for field,values in OPTIONS.items()};edited['Себестоимость, ₽']=0
     app.session_state['simple_grid_1']={'edited_rows':{0:edited},'added_rows':[],'deleted_rows':[]}
     app.button(key='simple_save_all').click().run();assert not app.exception
-    reopened=AppTest.from_file('app.py',default_timeout=30).run()
+    reopened=archived_unit_app().run()
     reopened.sidebar.radio[0].set_value('Юнит-экономика').run()
     reopened.selectbox(key='simple_selected').set_value(1).run()
     for field,values in OPTIONS.items():assert next(w for w in reopened.selectbox if w.label==field).value==values[0]

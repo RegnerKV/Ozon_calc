@@ -56,156 +56,6 @@ def stop(process):
     except subprocess.TimeoutExpired:process.kill();process.wait()
 
 
-def verify_compact(page,temp):
-    from openpyxl import load_workbook
-    from ozon_profit import unit_multi as multi
-    sidebar=page.get_by_test_id('stSidebar')
-    sidebar.get_by_text('Юнит-экономика',exact=True).click()
-    expect(page.get_by_role('heading',name='Юнит-экономика',exact=True)).to_be_visible()
-    # Set explicit planning assumptions through the packaged UI; no sales history.
-    def choose(label,option):
-        field=page.get_by_test_id('stSelectbox').filter(has=page.get_by_text(label,exact=True))
-        expect(field).to_have_count(1)
-        field.locator('[data-baseweb="select"]').click()
-        page.get_by_role('option',name=option,exact=True).click()
-        expect(field).to_have_count(1)
-        expect(field).to_contain_text(option)
-    choose('Налоговая система плана','УСН Доходы − расходы')
-    page.get_by_label('Ставка налога плана, %',exact=True).fill('15');page.get_by_label('Ставка налога плана, %',exact=True).press('Enter')
-    choose('Форма бизнеса','ООО')
-    page.get_by_text('Других расходов, кроме заполненных, нет',exact=True).click()
-    shipping=page.get_by_test_id('stExpander').filter(has=page.locator('summary',has_text='Логистика и поставки'));shipping.locator('summary').click()
-    page.get_by_text('Ввести ставки за заказ вручную',exact=True).click()
-    for label,value in [('Прямая логистика за заказ, ₽','40'),('Обратная логистика за невыкуп, ₽','30'),('Кросс-докинг на штуку, ₽','18.75')]:
-        page.get_by_label(label,exact=True).fill(value);page.get_by_label(label,exact=True).press('Enter')
-    choose('Точка сдачи FBS','СЦ — самоприёмка')
-    panel=page.get_by_test_id('stExpander').filter(has_text='Excel: загрузить или скачать')
-    panel.locator('summary').click()
-    with page.expect_download() as downloaded:
-        page.get_by_role('button',name='Скачать шаблон мульти-артикул',exact=True).click()
-    target=temp/'multi-template.xlsx';downloaded.value.save_as(target)
-    book=load_workbook(target);sheet=book['Шаблон']
-    assert [c.value for c in sheet[1]]==multi.headers() and sheet.max_column==36
-    assert len(sheet.data_validations.dataValidation)==5
-    assert book['Справочник'].sheet_state=='veryHidden'
-    assert book['Справочник комиссий'].max_row==9309
-    for rule in sheet.data_validations.dataValidation:
-        assert rule.formula1.lstrip('=') in book.defined_names and rule.showDropDown is False
-    rows=[{'Артикул':'demo','Предельная цена, ₽':1000,'Соинвест, %':50,'Себестоимость, ₽':100,
-           'Схема':'FBO ПВЗ','Приёмка FBO':'Бесплатная','Доупаковка':'Коробка M (45 ₽)','НДС, %':'5%','Fashion':'Да','Комиссия, %':20,'Объём, л':1,'Вес, кг':0.3,'В коробке, шт':70,'Выкуп, %':80,'ДРР на заказ, %':10,'% с доупаковкой':45,'Доля в продажах, %':100,'Продажи/мес':100},
-          {'Артикул':'new-simple','Предельная цена, ₽':200,'Соинвест, %':25,'Себестоимость, ₽':50,
-           'Схема':'FBS','Приёмка FBO':'Платная','Доупаковка':'Нет (0 ₽)','НДС, %':'0%','Fashion':'Нет','Комиссия, %':23,'Объём, л':1,'Вес, кг':0.3,'Выкуп, %':80,'ДРР на заказ, %':0,'Доля в продажах, %':100,'Продажи/мес':100},
-          {'Себестоимость, ₽':62}]
-    for i,values in enumerate(rows,2):
-        for j,name in enumerate(multi.headers(),1):sheet.cell(i,j).value=values.get(name)
-    filled=temp/'multi-filled.xlsx';book.save(filled)
-    panel.locator('input[type="file"]').set_input_files(filled)
-    expect(page.get_by_text('Есть строки без артикула: 1. Они не будут записаны. Дополните их отдельно; остальные товары можно сохранить.',exact=True)).to_be_visible()
-    for repeat in range(2):
-        if repeat:
-            page.get_by_label('Эквайринг, %',exact=True).fill('2');page.get_by_label('Эквайринг, %',exact=True).press('Enter')
-            expect(page.get_by_text('Сохранено товаров: 2. Себестоимость обновлена с выбранной даты. Без артикула осталось строк: 1.',exact=True)).not_to_be_visible(timeout=30000)
-            expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
-        page.get_by_role('button',name='Сохранить 2 товаров из файла',exact=True).click()
-        expect(page.get_by_text('Сохранено товаров: 2. Себестоимость обновлена с выбранной даты. Без артикула осталось строк: 1.',exact=True)).to_be_visible()
-        expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
-        if repeat:
-            from ozon_profit import unit_store
-            live=connect(temp/'profit.db')
-            assert all(r['data']['_plan_settings']['acquiring_pct']==2 for r in unit_store.list_scenarios(live));live.close()
-            page.get_by_label('Эквайринг, %',exact=True).fill('1');page.get_by_label('Эквайринг, %',exact=True).press('Enter')
-            expect(page.get_by_text('Сохранено товаров: 2. Себестоимость обновлена с выбранной даты. Без артикула осталось строк: 1.',exact=True)).not_to_be_visible(timeout=30000)
-            expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
-            page.get_by_role('button',name='Сохранить 2 товаров из файла',exact=True).click()
-            expect(page.get_by_text('Сохранено товаров: 2. Себестоимость обновлена с выбранной даты. Без артикула осталось строк: 1.',exact=True)).to_be_visible()
-            expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
-    with page.expect_download() as downloaded:
-        page.get_by_role('button',name='Выгрузить юнит-экономику в Excel',exact=True).click()
-    output=temp/'multi-export.xlsx';downloaded.value.save_as(output)
-    exported=load_workbook(output,data_only=True)['Шаблон']
-    saved=[dict(zip(multi.headers(),r)) for r in exported.iter_rows(min_row=2,values_only=True) if r[0]]
-    assert len(saved)==2
-    for actual,expected in zip(saved,rows):
-        assert all(actual[k]==v for k,v in expected.items())
-    pnl=load_workbook(output,data_only=True)['P&L']
-    demo={r[1]:r for r in pnl.iter_rows(min_row=2,values_only=True) if r[0]=='demo'}
-    assert demo['Комиссия Ozon'][2]==-170 and demo['Комиссия Ozon'][3]==-1.7
-    assert demo['Реклама'][2]==-125
-    assert abs(demo['Прибыль до налогов'][2]-479.9375)<.00001
-    assert demo['Чистая прибыль'][2] is not None
-    selector=page.get_by_test_id('stSelectbox').filter(has_text='Сохранённый план')
-    selector.locator('[data-baseweb="select"]').click()
-    page.get_by_role('option',name='demo · вариант 1',exact=True).click()
-    expect(page.get_by_role('textbox',name='Артикул',exact=True)).to_have_value('demo',timeout=30000)
-    # The original choice widgets must also exist in the packaged interface.
-    scheme=page.get_by_test_id('stSelectbox').filter(has_text=re.compile(r'^Схема'))
-    expect(scheme).to_contain_text('FBO ПВЗ')
-    for title in ('Упаковка и продвижение','Расходы и документы','Продажи и остатки'):
-        page.get_by_test_id('stExpander').filter(has=page.locator('summary',has_text=title)).locator('summary').click()
-    for name,value in [('Приёмка FBO','Бесплатная'),('Доупаковка','Коробка M (45 ₽)'),('НДС, %','5%'),('Fashion','Да')]:
-        widget=page.get_by_test_id('stSelectbox').filter(has=page.get_by_text(name,exact=True))
-        expect(widget).to_contain_text(value)
-    expect(page.get_by_role('heading',name='P&L на единицу товара',exact=True)).to_be_visible()
-    page.get_by_label('Комиссия, %',exact=True).fill('30');page.get_by_label('Комиссия, %',exact=True).press('Enter')
-    with page.expect_download() as downloaded:
-        page.get_by_role('button',name='Скачать расчёт этого товара',exact=True).click()
-    edited=temp/'unit-edited.xlsx';downloaded.value.save_as(edited)
-    pnl=load_workbook(edited,data_only=True)['P&L'];pnlrows={r[1]:r for r in pnl.iter_rows(min_row=2,values_only=True)}
-    assert pnlrows['Комиссия Ozon'][2]==-270
-    assert abs(pnlrows['Прибыль до налогов'][2]-379.9375)<.00001
-    page.get_by_role('button',name='Сохранить план',exact=True).click()
-    expect(page.get_by_text('План сохранён. Параметры, тарифы и результат зафиксированы.',exact=True)).to_be_visible()
-    page.screenshot(path=str(ROOT/'windows-unit.png'),full_page=True)
-    page.get_by_test_id('stRadio').filter(has_text='Формат работы').get_by_text('Таблица товаров',exact=True).click()
-    expect(page.get_by_role('button',name='Сохранить планы товаров',exact=True)).to_be_visible()
-    assert page.get_by_test_id('stException').count()==0
-    expect(page.get_by_role('heading',name='Плановые показатели',exact=True)).to_be_visible(timeout=30000)
-    expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
-    page.get_by_test_id('stDataFrame').last.scroll_into_view_if_needed()
-    page.screenshot(path=str(ROOT/'windows-unit-table.png'),full_page=True)
-    sidebar.get_by_text('План / факт',exact=True).click()
-    expect(page.get_by_role('heading',name='План / факт юнит-экономики',exact=True)).to_be_visible()
-    with page.expect_download() as downloaded:
-        page.get_by_role('button',name='Скачать сравнение Excel',exact=True).click()
-    output=temp/'comparison.xlsx';downloaded.value.save_as(output)
-    comparison=load_workbook(output,data_only=True)['План и факт']
-    assert comparison['B3'].value==500 and comparison['C3'].value==780.95
-    fact_rows={r[0]:r for r in comparison.iter_rows(min_row=3,values_only=True)}
-    assert fact_rows['Логистика общая'][2]==-78.14
-    assert fact_rows['Логистика прямая'][2] is None
-    assert abs(fact_rows['Прочее'][2]-239.26)<.00001
-    assert 'Налог / резерв' in fact_rows and 'Хранение' in fact_rows
-    assert page.get_by_test_id('stException').count()==0
-    page.screenshot(path=str(ROOT/'windows-unit-comparison.png'),full_page=True)
-    # Repair conditions from Excel while deliberately stale core values remain untouched.
-    from ozon_profit import unit_plan_import as repair
-    repair_book=load_workbook(edited)
-    repair_book.create_sheet(repair.MARKER)['A1']=repair.RESTORE_TAG
-    sheet=repair_book['Шаблон'];sheet['C2']=9999;sheet['D2']=1;sheet['E2']=999
-    for row in repair_book['Условия плана'].iter_rows(min_row=2):
-        if row[1].value=='Ставка прямой логистики':row[2].value=44
-    repair_file=temp/'repair-conditions.xlsx';repair_book.save(repair_file)
-    live=connect(temp/'profit.db');cost_before=[tuple(r) for r in live.execute('SELECT * FROM costs ORDER BY sku,since')];live.close()
-    sidebar.get_by_text('Юнит-экономика',exact=True).click()
-    panel=page.get_by_test_id('stExpander').filter(has_text='Excel: загрузить или скачать')
-    panel.locator('summary').click()
-    panel.locator('input[type="file"]').set_input_files(repair_file)
-    expect(page.get_by_role('button',name='Восстановить условия 1 товаров',exact=True)).to_be_visible(timeout=30000)
-    page.get_by_role('button',name='Восстановить условия 1 товаров',exact=True).click()
-    expect(page.get_by_text('Восстановлены условия товаров: 1. Цены, соинвест, себестоимость и история стоимости сохранены.',exact=True)).to_be_visible()
-    expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
-    with page.expect_download() as downloaded:
-        page.get_by_role('button',name='Выгрузить юнит-экономику в Excel',exact=True).click()
-    repaired=temp/'repaired-export.xlsx';downloaded.value.save_as(repaired)
-    checked=load_workbook(repaired,data_only=True)
-    target=next(r for r in checked['Шаблон'].iter_rows(min_row=2,values_only=True) if r[0]=='demo')
-    assert target[2]==1000 and target[3]==50 and target[4]==100 and target[7]==30
-    row=next(r for r in checked['P&L'].iter_rows(min_row=2,values_only=True) if r[0]=='demo' and r[1]=='Логистика прямая')
-    assert row[2]==-55
-    live=connect(temp/'profit.db');assert [tuple(r) for r in live.execute('SELECT * FROM costs ORDER BY sku,since')]==cost_before;live.close()
-
-
-
 def seed_order_amounts(db):
     """Synthetic example: one sale, three open units, two cancelled units."""
     import json
@@ -273,19 +123,77 @@ def verify_order_amounts(page,folder):
     assert page.get_by_test_id('stException').count()==0
 
 
-def verify_persisted_unit_plans(db):
+def verify_four_sections(page):
+    sidebar=page.get_by_test_id('stSidebar')
+    for label in ('Обзор','Товары','План продаж','Настройки'):
+        expect(sidebar.get_by_text(label,exact=True)).to_be_visible()
+    assert sidebar.get_by_text('Юнит-экономика',exact=True).count()==0
+    assert sidebar.get_by_text('План / факт',exact=True).count()==0
+
+
+def seed_archived_units(db):
+    import json
     from ozon_profit import unit_store
-    records=unit_store.list_scenarios(db)
-    assert {r['sku'] for r in records}=={'demo','new-simple'} and len(records)==2
-    assert db.execute("SELECT count(*) FROM operations WHERE id LIKE 'open-forecast%'").fetchone()[0]==0
-    assert records[0]['data']['_source_inputs']['Схема']=='FBO ПВЗ'
-    assert records[0]['data']['_source_inputs']['Fashion']=='Да'
-    assert records[0]['data']['_source_inputs']['Комиссия, %']==30
-    assert records[0]['data']['_plan_model']=='tariff-plan-2026-12-v1'
-    assert records[0]['data']['_plan_values']['profit'] is not None
-    assert records[1]['data']['_source_inputs']['Доупаковка']=='Нет (0 ₽)'
-    for sku,cost in [('demo',100),('new-simple',50)]:
-        assert float(db.execute('SELECT amount FROM costs WHERE sku=? ORDER BY since DESC',(sku,)).fetchone()[0])==cost
+    unit_store.init(db)
+    for article,price in [('demo',1000),('new-simple',200)]:
+        data=dict(B=article,N=price,P=999,I=.5,archived_fixture='kept')
+        db.execute('INSERT INTO unit_scenarios(sku,payload) VALUES(?,?)',(article,json.dumps(data)))
+    db.commit()
+
+
+def verify_archived_units(db):
+    import json
+    records=[(r[0],json.loads(r[1])) for r in db.execute('SELECT sku,payload FROM unit_scenarios ORDER BY id')]
+    assert {sku for sku,data in records}=={'demo','new-simple'} and len(records)==2
+    assert all(data['P']==999 and data['archived_fixture']=='kept' for sku,data in records)
+    assert db.execute("SELECT amount FROM costs WHERE sku='demo' ORDER BY since DESC").fetchone()[0]=='100'
+    assert not db.execute("SELECT 1 FROM operations WHERE id LIKE 'open-forecast%'").fetchone()
+
+
+def choose_december(page):
+    page.get_by_test_id('stSidebar').get_by_text('Обзор',exact=True).click()
+    page.get_by_role('combobox',name=re.compile(r'Период$')).click()
+    page.get_by_role('option',name='Свои даты',exact=True).click()
+    for label,value in [('С','01.12.2026'),('По','31.12.2026')]:
+        widget=page.get_by_test_id('stDateInput').filter(has=page.get_by_text(label,exact=True)).locator('input')
+        widget.fill(value);widget.press('Enter')
+    page.get_by_role('heading',name='Ваша прибыль — на одном экране',exact=True).click()
+    expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
+
+
+def verify_manual_costs(page,folder):
+    import json
+    from decimal import Decimal as D
+    from ozon_profit.core import calculate
+    verify_four_sections(page)
+    db=connect(folder/'profit.db')
+    before=[tuple(r) for r in db.execute('SELECT * FROM operations ORDER BY id')]
+    archive=[tuple(r) for r in db.execute('SELECT * FROM unit_scenarios ORDER BY id')]
+    assert all(r[0]=='25' for r in db.execute("SELECT amount FROM costs WHERE since='2026-12-10'"))
+    db.close()
+    page.get_by_test_id('stSidebar').get_by_text('Товары',exact=True).click()
+    panel=page.get_by_test_id('stExpander').filter(has=page.locator('summary',has_text='Добавить товар вручную'))
+    panel.locator('summary').click()
+    for sku in ('кафф_рыба','кафф_юнит'):
+        panel.get_by_label('Артикул Ozon',exact=True).fill(sku)
+        panel.get_by_label('Название изделия',exact=True).fill(sku)
+        panel.get_by_label('Стоимость с упаковкой, ₽',exact=True).fill('30')
+        date_input=panel.get_by_test_id('stDateInput').get_by_role('textbox')
+        date_input.fill('01.12.2026');date_input.press('Enter')
+        panel.get_by_role('button',name='Сохранить',exact=True).click()
+        expect(panel.get_by_text('Товар сохранён',exact=True)).to_be_visible()
+        expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
+    choose_december(page)
+    expect(page.locator('.st-key-kpi_costs [data-testid="stMetricValue"]')).to_have_text('120,00 ₽',timeout=30000)
+    expect(page.locator('.st-key-kpi_profit [data-testid="stMetricValue"]')).to_have_text('264,00 ₽')
+    db=connect(folder/'profit.db')
+    assert calculate(db,'2026-11-30','2026-11-30')['costs']==D(50)
+    assert all(r[0]=='30' for r in db.execute("SELECT amount FROM costs WHERE since>='2026-12-01'"))
+    assert [tuple(r) for r in db.execute('SELECT * FROM operations ORDER BY id')]==before
+    assert [tuple(r) for r in db.execute('SELECT * FROM unit_scenarios ORDER BY id')]==archive
+    assert not db.execute("SELECT 1 FROM settings WHERE key='unit_cost_sync_v1'").fetchone()
+    db.close();page.locator('.st-key-kpi_costs').scroll_into_view_if_needed();page.screenshot(path=str(ROOT/'windows-costs.png'),full_page=True)
+    assert page.get_by_test_id('stException').count()==0
 
 
 def main():
@@ -370,12 +278,7 @@ def main():
             expect(page.get_by_text('18 382,75 ₽',exact=True)).to_be_visible()
             expect(page.get_by_text('Продвижение за заказы',exact=True)).to_be_visible()
             expect(page.get_by_role('heading',name='Полный расчёт прибыли',exact=True)).to_be_visible()
-            sidebar.get_by_text('Юнит-экономика',exact=True).click()
-            expect(page.get_by_role('heading',name='Юнит-экономика',exact=True)).to_be_visible()
-            expect(page.get_by_role('textbox',name='Артикул',exact=True)).to_be_visible()
-            expect(page.get_by_text('Подробный калькулятор',exact=True)).to_have_count(0)
-            sidebar.get_by_text('План / факт',exact=True).click()
-            expect(page.get_by_role('heading',name='План / факт юнит-экономики',exact=True)).to_be_visible()
+            verify_four_sections(page)
             sidebar.get_by_text('Настройки',exact=True).click()
             expect(page.get_by_text('Подключён · ключ сохранён и подхватывается автоматически',exact=True)).to_be_visible()
             page.screenshot(path=str(ROOT/'windows-smoke.png'),full_page=True)
@@ -384,7 +287,7 @@ def main():
     finally:stop(process)
     db=connect(path)
     assert db.execute('SELECT count(DISTINCT sku) FROM costs').fetchone()[0]==1
-    assert db.execute('SELECT count(*) FROM unit_scenarios').fetchone()[0]==0
+    assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='unit_scenarios'").fetchone()
     assert db.execute('SELECT payload FROM sales_plans WHERE id=1').fetchone()
     db.close()
     process,url=launch(exe,env)
@@ -396,9 +299,7 @@ def main():
             page.get_by_test_id('stSidebar').get_by_text('План продаж',exact=True).click()
             expect(page.get_by_text('Прогноз чистой прибыли',exact=True)).to_be_visible()
             expect(page.get_by_label('Бюджет рекламы с оплатой за клик на весь период, ₽',exact=True)).to_have_value(re.compile(r'^500(?:\.0+)?$'))
-            page.get_by_test_id('stSidebar').get_by_text('Юнит-экономика',exact=True).click()
-            expect(page.get_by_role('heading',name='Юнит-экономика',exact=True)).to_be_visible()
-            expect(page.get_by_role('textbox',name='Артикул',exact=True)).to_have_value('')
+            verify_four_sections(page)
             assert page.get_by_test_id('stException').count()==0
             browser.close()
     finally:stop(process)
@@ -408,7 +309,7 @@ def main():
     source=stage([fixture()]);seed_order_amounts(source)
     december=Path(tempfile.mkdtemp(prefix='ozon-december-'))
     db=connect(december/'profit.db');source.backup(db);source.close()
-    set_setting(db,'api_on_start','0');set_setting(db,'api_interval','0');db.close()
+    set_setting(db,'api_on_start','0');set_setting(db,'api_interval','0');seed_archived_units(db);db.close()
     dec_env=dict(env,OZON_PROFIT_DATA_DIR=str(december))
     process,url=launch(exe,dec_env)
     try:
@@ -424,13 +325,12 @@ def main():
             expect(page.locator('table.ozon-expenses').get_by_text('Пересчёт стоимости услуг Ozon',exact=True)).to_be_visible()
             assert page.get_by_test_id('stException').count()==0
             page.screenshot(path=str(ROOT/'windows-december.png'),full_page=True)
-            verify_compact(page,december)
             verify_order_amounts(page,december)
             browser.close()
     finally:stop(process)
     from ozon_profit import unit_store
     db=connect(december/'profit.db');records=unit_store.list_scenarios(db)
-    verify_persisted_unit_plans(db)
+    verify_archived_units(db)
     db.close()
     # Reopen the real executable: the source choices and costs must survive.
     process,url=launch(exe,dec_env)
@@ -439,25 +339,44 @@ def main():
             browser=p.chromium.launch();page=browser.new_page()
             page.goto(url)
             expect(page.get_by_role('heading',name='Ваша прибыль — на одном экране')).to_be_visible(timeout=90000)
-            page.get_by_test_id('stSidebar').get_by_text('Юнит-экономика',exact=True).click()
-            selector=page.get_by_test_id('stSelectbox').filter(has_text='Сохранённый план')
-            selector.locator('[data-baseweb="select"]').click()
-            page.get_by_role('option',name='demo · вариант 1',exact=True).click()
-            expect(page.get_by_role('textbox',name='Артикул',exact=True)).to_have_value('demo')
-            scheme=page.get_by_test_id('stSelectbox').filter(has=page.get_by_text('Схема',exact=True))
-            expect(scheme).to_contain_text('FBO ПВЗ')
-            expect(page.get_by_label('Себестоимость, ₽',exact=True)).to_have_value(re.compile(r'^100(?:\.0+)?$'))
+            verify_four_sections(page)
+            choose_december(page)
+            expect(page.locator('.st-key-kpi_costs [data-testid="stMetricValue"]')).to_have_text('100,00 ₽')
             assert page.get_by_test_id('stException').count()==0
             browser.close()
     finally:stop(process)
+    # Manual product corrections must override later dates and survive reopen.
+    from test_product_costs import seed as seed_manual_costs
+    cost_folder=Path(tempfile.mkdtemp(prefix='ozon-costs-'))
+    db=connect(cost_folder/'profit.db');seed_manual_costs(db)
+    set_setting(db,'api_on_start','0');set_setting(db,'api_interval','0');db.close()
+    cost_env=dict(env,OZON_PROFIT_DATA_DIR=str(cost_folder))
+    process,url=launch(exe,cost_env)
+    try:
+        with sync_playwright() as p:
+            browser=p.chromium.launch();page=browser.new_page(viewport={'width':1440,'height':1100});page.goto(url)
+            expect(page.get_by_role('heading',name='Ваша прибыль — на одном экране')).to_be_visible(timeout=90000)
+            verify_manual_costs(page,cost_folder);browser.close()
+    finally:stop(process)
+    process,url=launch(exe,cost_env)
+    try:
+        with sync_playwright() as p:
+            browser=p.chromium.launch();page=browser.new_page();page.goto(url)
+            expect(page.get_by_role('heading',name='Ваша прибыль — на одном экране')).to_be_visible(timeout=90000)
+            choose_december(page)
+            expect(page.locator('.st-key-kpi_costs [data-testid="stMetricValue"]')).to_have_text('120,00 ₽')
+            expect(page.locator('.st-key-kpi_profit [data-testid="stMetricValue"]')).to_have_text('264,00 ₽')
+            verify_four_sections(page);browser.close()
+    finally:stop(process)
+    print('Bundled product cost correction: December 30 RUB, old November 25 RUB, unchanged operations and archived unit data, restart verified.')
     print('Bundled December API components: revenue, units, profit and service recalculation verified.')
-    print('Bundled app: all six screens, DPAPI credential reload, single instance and plan and unit scenario persistence, independent tariff planning, P&L recalculation, 36-field Excel roundtrip, five dropdown lists, persisted plan conditions and article cost synchronization verified.')
+    print('Bundled app: all four screens, DPAPI credential reload, single instance sales plan persistence, buyer-price bands and estimates, archived unit preservation and manual product cost synchronization verified.')
 
 if __name__=='__main__':
     try:
         main()
         summary=os.environ.get('GITHUB_STEP_SUMMARY')
-        if summary:Path(summary).write_text('## Windows packaged app verified\n\nAll six screens, DPAPI reload, single instance, and persisted sales plan and unit scenario passed. Synthetic data only.\n',encoding='utf-8')
+        if summary:Path(summary).write_text('## Windows packaged app verified\n\nAll four screens, DPAPI reload, single instance, and persisted sales plan and unit scenario passed. Synthetic data only.\n',encoding='utf-8')
     except Exception:
         summary=os.environ.get('GITHUB_STEP_SUMMARY')
         if summary:Path(summary).write_text('## Windows packaged app failed\n\n```text\n'+traceback.format_exc()+'\n```\n',encoding='utf-8')
