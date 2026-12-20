@@ -150,11 +150,11 @@ def verify_archived_units(db):
     assert not db.execute("SELECT 1 FROM operations WHERE id LIKE 'open-forecast%'").fetchone()
 
 
-def choose_december(page):
+def choose_december(page,end='31.12.2026'):
     page.get_by_test_id('stSidebar').get_by_text('Обзор',exact=True).click()
     page.get_by_role('combobox',name=re.compile(r'Период$')).click()
     page.get_by_role('option',name='Свои даты',exact=True).click()
-    for label,value in [('С','01.12.2026'),('По','31.12.2026')]:
+    for label,value in [('С','01.12.2026'),('По',end)]:
         widget=page.get_by_test_id('stDateInput').filter(has=page.get_by_text(label,exact=True)).locator('input')
         widget.fill(value);widget.press('Enter')
     page.get_by_role('heading',name='Ваша прибыль — на одном экране',exact=True).click()
@@ -340,7 +340,7 @@ def main():
             page.goto(url)
             expect(page.get_by_role('heading',name='Ваша прибыль — на одном экране')).to_be_visible(timeout=90000)
             verify_four_sections(page)
-            choose_december(page)
+            choose_december(page,'04.12.2026')
             expect(page.locator('.st-key-kpi_costs [data-testid="stMetricValue"]')).to_have_text('100,00 ₽')
             assert page.get_by_test_id('stException').count()==0
             browser.close()
