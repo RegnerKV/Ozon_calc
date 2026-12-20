@@ -30,4 +30,4 @@ else:
     from ozon_profit.unit_compare_ui import page as show
 show(db)
 db.close()
-''',default_timeout=30)
+'''.encode('ascii','backslashreplace').decode('ascii'),default_timeout=30)

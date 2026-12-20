@@ -32,9 +32,12 @@ def apply_library(db):
                 name=match['cost_name']
                 if name not in by_name:continue
                 existing=db.execute('SELECT * FROM costs WHERE sku=? AND since<=? ORDER BY since DESC LIMIT 1',(match['sku'],since)).fetchone()
-                # The accepted fish policy already owns its dated history.
-                # Do not downgrade its entries to disposable recipe estimates.
-                if existing and not existing['note'].startswith('Из сохранённой таблицы:'):continue
+                if existing:
+                    inherited=existing['note'].startswith(FISH_POLICY)
+                    # Preserve dated defaults, but allow a newly provided exact
+                    # recipe to replace an inherited estimate.
+                    if inherited and match['estimated']:continue
+                    if not inherited and not existing['note'].startswith('Из сохранённой таблицы:'):continue
                 db.execute('INSERT INTO products VALUES(?,?) ON CONFLICT(sku) DO NOTHING',(match['sku'],match['name']))
                 db.execute('INSERT OR REPLACE INTO costs VALUES(?,?,?,?,?)',(match['sku'],since,str(by_name[name]),int(match['estimated']),'Из сохранённой таблицы: '+name+'; '+match['note']))
 

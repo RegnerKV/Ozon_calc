@@ -50,12 +50,24 @@ def test_same_value_can_be_applied_to_an_earlier_date_explicitly():
 def test_variable_inherited_history_before_the_manual_date_survives_repeated_startup():
     db=connect(':memory:');set_setting(db,'fish_cost_policy','1')
     db.executemany('INSERT INTO cost_library VALUES(?,?,?)',[('Подвеска Рыба','2026-01-01','25'),('Подвеска Рыба','2026-09-01','35')])
-    db.execute("INSERT INTO products VALUES('кафф','Кафф')");db.commit();apply_library(db)
-    assert db.execute("SELECT amount FROM costs WHERE sku='кафф' AND since='2026-09-01'").fetchone()[0]=='35'
-    product_costs.save_manual(db,'кафф','Кафф','2026-12-01',30)
+    db.execute("INSERT INTO products VALUES('подвеска_малина','Малина')");db.commit();apply_library(db)
+    assert db.execute("SELECT amount FROM costs WHERE sku='подвеска_малина' AND since='2026-09-01'").fetchone()[0]=='35'
+    product_costs.save_manual(db,'подвеска_малина','Малина','2026-12-01',30)
     apply_library(db);apply_library(db)
-    assert db.execute("SELECT amount FROM costs WHERE sku='кафф' AND since='2026-09-01'").fetchone()[0]=='35'
-    assert db.execute("SELECT amount FROM costs WHERE sku='кафф' ORDER BY since DESC LIMIT 1").fetchone()[0]=='30'
+    assert db.execute("SELECT amount FROM costs WHERE sku='подвеска_малина' AND since='2026-09-01'").fetchone()[0]=='35'
+    assert db.execute("SELECT amount FROM costs WHERE sku='подвеска_малина' ORDER BY since DESC LIMIT 1").fetchone()[0]=='30'
+
+
+def test_exact_new_recipe_can_replace_default_but_not_explicit_manual_cost():
+    db=connect(':memory:');set_setting(db,'fish_cost_policy','1')
+    db.execute("INSERT INTO cost_library VALUES('Подвеска Рыба','2026-01-01','25')")
+    db.execute("INSERT INTO products VALUES('новый_кафф','Кафф на ухо')");db.commit();apply_library(db)
+    assert db.execute("SELECT amount FROM costs WHERE sku='новый_кафф' ORDER BY since DESC").fetchone()[0]=='25'
+    db.execute("INSERT INTO cost_library VALUES('Кафф на ухо','2026-12-01','40')");db.commit();apply_library(db)
+    assert db.execute("SELECT amount FROM costs WHERE sku='новый_кафф' ORDER BY since DESC").fetchone()[0]=='40'
+    product_costs.save_manual(db,'новый_кафф','Кафф на ухо','2026-12-01',30)
+    db.execute("INSERT INTO cost_library VALUES('Кафф на ухо','2026-12-10','99')");db.commit();apply_library(db)
+    assert db.execute("SELECT amount FROM costs WHERE sku='новый_кафф' ORDER BY since DESC").fetchone()[0]=='30'
 
 
 def test_unchanged_unchecked_rows_are_not_falsely_reported_as_saved():
