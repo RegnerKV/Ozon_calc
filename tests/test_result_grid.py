@@ -1,5 +1,5 @@
 from ozon_profit.core import connect,get_setting
-from ozon_profit.result_grid import saved_state,save_state,PREFIX
+from ozon_profit.result_grid import saved_state,save_state,PREFIX,compact_state,column_width
 
 
 def test_pins_unpin_width_and_separate_modes_survive_database_restart(tmp_path):
@@ -23,3 +23,14 @@ def test_bad_old_and_unknown_column_state_does_not_change_financial_data():
     assert get_setting(db,PREFIX+'products')==before
     assert db.execute('SELECT count(*) FROM operations').fetchone()[0]==0
     assert db.execute('SELECT count(*) FROM costs').fetchone()[0]==0
+
+
+def test_existing_layout_is_compacted_once_without_losing_pins_or_later_user_widths():
+    db=connect(':memory:');columns=['Артикул','Заказано, шт.','Продано, шт.']
+    save_state(db,'products',[dict(colId=c,pinned='left',width=230) for c in columns],columns)
+    state=compact_state(db,'products',columns)
+    assert [r['colId'] for r in state]==columns and all(r['pinned']=='left' for r in state)
+    assert [r['width'] for r in state]==[190,110,110]
+    state[1]['width']=155;save_state(db,'products',state,columns)
+    assert compact_state(db,'products',columns)[1]['width']==155
+    assert 85<=column_width('Чистая прибыль за единицу, ₽')<=180

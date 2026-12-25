@@ -240,7 +240,7 @@ def overview(db):
     mode=st.radio('Показать результат',modes,index=modes.index(saved_mode) if saved_mode in modes else 0,horizontal=True,key='result_view')
     if mode!=saved_mode:set_setting(db,'dashboard_result_mode',mode)
     st.subheader('Результат по категориям' if mode==modes[1] else 'Результат по товарам')
-    from .product_metrics import summarize
+    from .product_metrics import summarize,profit_per_sold,PER_SOLD_NOTE
     from .category_metrics import grouped,members as group_members,counts as category_counts
     from .result_views import line,category_romi
     from .result_grid import render as result_table
@@ -280,6 +280,9 @@ def overview(db):
             metric(b,'article_sold','Продано по артикулу',units(p['sold_quantity']) if p is not None else 'Нет данных')
             metric(c,'article_cancelled','Отменено по артикулу',units(counts['cancelled']) if counts['cancelled'] is not None else 'Нет данных')
             metric(d,'article_returned','Возвраты по артикулу',units(p['returned_quantity']) if p is not None else 'Нет данных')
+            unit_col,note_col=st.columns([1,2]);per_sold=profit_per_sold(p)
+            metric(unit_col,'article_sold_unit_profit','Чистая прибыль за проданную единицу',cash(per_sold) if per_sold is not None else 'Нет данных',tone('profit',per_sold),help=PER_SOLD_NOTE)
+            note_col.caption(PER_SOLD_NOTE)
             if p is None:
                 dr1,dr2,dr3=st.columns(3)
                 metric(dr1,'article_drr','ДРР артикула от реализации','Нет данных')
@@ -304,7 +307,7 @@ def overview(db):
                 metric(c2,'article_tax','Налоги по артикулу',cash(p['tax']))
                 metric(c3,'article_ads','Реклама по артикулу',cash(p['advertising']) if product_ads_known else 'Нет данных рекламы')
                 metric(c4,'article_margin','Процент прибыли артикула',f'{p["margin"]:.2f} %'.replace('.',',') if p['margin'] is not None else '—',tone('margin',p['margin']))
-                st.caption('Чистая прибыль на штуку после возвратов: '+(cash(p['unit_profit']) if p['unit_profit'] is not None else 'не определена')+'. ДРР = реклама ÷ реализация покупателям × 100%.')
+                st.caption('ДРР = реклама ÷ реализация покупателям × 100%.')
     if not frame.empty:
         with st.expander('Посмотреть заказы и операции'):
             order=st.text_input('Номер отправления',key='order_filter')

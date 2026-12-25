@@ -7,6 +7,7 @@ from .presentation import cash,units
 from .kpi import metric,tone
 from .romi import percent,NOTE
 from .limit_price_drr import ratio
+from .product_metrics import profit_per_sold,PER_SOLD_NOTE
 
 
 def panel(groups,members,ordered,prior_groups,prior_known,product_ads_known,limit_base,perf,advertising,romi_allowed,marketplace_help):
@@ -18,6 +19,9 @@ def panel(groups,members,ordered,prior_groups,prior_known,product_ads_known,limi
             ('Заказано по категории','Продано по категории','Отменено по категории','Возвраты по категории'),
             (c['total'],p['sold_quantity'] if p else None,c['cancelled'],p['returned_quantity'] if p else None)):
         metric(col,'category_'+key,label,units(value) if value is not None else 'Нет данных')
+    unit_col,note_col=st.columns([1,2]);per_sold=profit_per_sold(p)
+    metric(unit_col,'category_sold_unit_profit','Чистая прибыль за проданную единицу',cash(per_sold) if per_sold is not None else 'Нет данных',tone('profit',per_sold),help=PER_SOLD_NOTE)
+    note_col.caption(PER_SOLD_NOTE)
     if p is None:
         st.info('По этой категории есть заказы, но нет финансовых данных за выбранный период.')
         return
@@ -42,4 +46,4 @@ def panel(groups,members,ordered,prior_groups,prior_known,product_ads_known,limi
     metric(cols[1],'category_tax','Налоги по категории',cash(p['tax']))
     metric(cols[2],'category_ads','Реклама по категории',cash(p['advertising']) if product_ads_known else 'Нет данных рекламы')
     metric(cols[3],'category_margin','Процент прибыли категории',percent(p['margin']),tone('margin',p['margin']))
-    st.caption('Чистая прибыль на штуку после возвратов: '+(cash(p['unit_profit']) if p['unit_profit'] is not None else 'не определена')+'. Проценты рассчитаны от сумм категории.')
+    st.caption('Проценты рассчитаны от сумм категории.')

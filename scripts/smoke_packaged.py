@@ -164,33 +164,70 @@ def choose_december(page,end='31.12.2026'):
     expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
 
 
+def verify_pinned_scroll(page,columns):
+    """Observe real pinned headers through repeated horizontal scrolls."""
+    frame=next(f for f in page.frames if '/component/st_aggrid.' in f.url)
+    for width in (1280,1600):
+        page.set_viewport_size(dict(width=width,height=1200))
+        samples=frame.evaluate('''async()=>{
+            const scroller=document.querySelector('.ag-body-horizontal-scroll-viewport');
+            const samples=[];
+            for(let i=0;i<24;i++){
+                scroller.scrollLeft=i%2?99999:0;
+                await new Promise(resolve=>setTimeout(resolve,80));
+                samples.push(Array.from(document.querySelectorAll('.ag-pinned-left-header .ag-header-cell')).map(e=>[e.getAttribute('col-id'),Math.round(e.getBoundingClientRect().x),Math.round(e.getBoundingClientRect().width)]));
+            }
+            return samples;
+        }''')
+        for sample in samples:
+            assert [col[0] for col in sample]==columns,repr(samples)
+            assert sample==samples[0],repr(samples)
+    return frame
+
+
 def verify_result_categories(page,folder,reopened=False):
     import json
     from ozon_profit.core import get_setting
     choose_december(page)
     expect(page.locator('.st-key-kpi_profit [data-testid="stMetricValue"]')).to_have_text('692,00 ₽')
     grid=page.frame_locator('iframe[title="st_aggrid.AgGrid.agGrid"]')
-    def saved(view,column,pinned):
+    def saved(view,column,pinned,width=None):
         for _ in range(100):
             db=connect(folder/'profit.db');state=json.loads(get_setting(db,'dashboard_columns_v1:'+view,'[]'));db.close()
-            if any(row['colId']==column and row['pinned']==pinned for row in state):return
+            if any(row['colId']==column and row['pinned']==pinned and (width is None or abs(row.get('width',0)-width)<1) for row in state):return
             time.sleep(.1)
         raise AssertionError('Column state was not saved: '+repr((view,column,pinned,state)))
     if not reopened:
-        grid.get_by_role('button',name='Закрепить слева: Артикул',exact=True).click()
-        expect(grid.locator('.ag-pinned-left-header [col-id="Артикул"]')).to_be_visible();saved('products','Артикул','left')
+        for column in ('Артикул','Заказано, шт.','Продано, шт.'):
+            grid.get_by_role('button',name='Закрепить слева: '+column,exact=True).click()
+            expect(grid.locator('.ag-pinned-left-header [col-id="'+column+'"]')).to_be_visible();saved('products',column,'left')
+        verify_pinned_scroll(page,['Артикул','Заказано, шт.','Продано, шт.'])
+        expect(grid.locator('.ag-center-cols-container [row-id="0"] [col-id="Чистая прибыль за единицу, ₽"]')).to_have_text('9,25')
+        expect(page.locator('.st-key-kpi_article_sold_unit_profit [data-testid="stMetricValue"]')).to_have_text('9,25 ₽')
+        column=grid.locator('.ag-pinned-left-header [col-id="Заказано, шт."]')
+        original_width=column.bounding_box()['width'];handle=column.locator('.ag-header-cell-resize').bounding_box()
+        x=handle['x']+handle['width']/2;y=handle['y']+handle['height']/2
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+35,y,steps=6);page.mouse.up()
+        saved('products','Заказано, шт.','left',original_width+35)
+        verify_pinned_scroll(page,['Артикул','Заказано, шт.','Продано, шт.'])
         page.get_by_text('По категориям',exact=True).click()
         page.get_by_role('combobox',name=re.compile(r'Посмотреть категорию$')).click()
         page.get_by_role('option',name='кафф',exact=True).click()
-        for key,value in [('ordered','12 шт.'),('sold','5 шт.'),('cancelled','2 шт.'),('returned','1 шт.'),('profit','399,50 ₽'),('costs','150,00 ₽')]:
+        for key,value in [('ordered','12 шт.'),('sold','5 шт.'),('cancelled','2 шт.'),('returned','1 шт.'),('profit','399,50 ₽'),('costs','150,00 ₽'),('sold_unit_profit','79,90 ₽')]:
             expect(page.locator('.st-key-kpi_category_'+key+' [data-testid="stMetricValue"]')).to_have_text(value)
         grid.get_by_role('button',name='Закрепить слева: Заказано, шт.',exact=True).click()
         expect(grid.locator('.ag-pinned-left-header [col-id="Заказано, шт."]')).to_be_visible();saved('categories','Заказано, шт.','left')
         expect(grid.locator('.ag-pinned-left-cols-container [row-id="0"] [col-id="Заказано, шт."]')).to_have_text('12')
+        for column in ('Категория','Продано, шт.'):
+            grid.get_by_role('button',name='Закрепить слева: '+column,exact=True).click();saved('categories',column,'left')
+        verify_pinned_scroll(page,['Категория','Заказано, шт.','Продано, шт.'])
+        expect(grid.locator('.ag-center-cols-container [row-id="0"] [col-id="Чистая прибыль за единицу, ₽"]')).to_have_text('79,9')
         page.reload();expect(page.get_by_role('heading',name='Ваша прибыль — на одном экране')).to_be_visible(timeout=90000);choose_december(page)
         expect(page.get_by_role('heading',name='Результат по категориям')).to_be_visible()
         expect(grid.locator('.ag-pinned-left-header [col-id="Заказано, шт."]')).to_be_visible()
+        verify_pinned_scroll(page,['Категория','Заказано, шт.','Продано, шт.'])
         page.get_by_text('По товарам',exact=True).click();expect(grid.locator('.ag-pinned-left-header [col-id="Артикул"]')).to_be_visible()
+        assert abs(grid.locator('.ag-pinned-left-header [col-id="Заказано, шт."]').bounding_box()['width']-(original_width+35))<1
         page.get_by_test_id('stSidebar').get_by_text('Товары',exact=True).click()
         expect(page.get_by_role('heading',name='Товары и себестоимость')).to_be_visible();choose_december(page)
         expect(grid.locator('.ag-pinned-left-header [col-id="Артикул"]')).to_be_visible()
@@ -198,12 +235,14 @@ def verify_result_categories(page,folder,reopened=False):
         page.get_by_role('combobox',name=re.compile(r'Посмотреть категорию$')).click();page.get_by_role('option',name='новинка',exact=True).click()
         expect(page.locator('.st-key-kpi_category_ordered [data-testid="stMetricValue"]')).to_have_text('2 шт.')
         expect(page.locator('.st-key-kpi_category_sold [data-testid="stMetricValue"]')).to_have_text('Нет данных')
+        expect(page.locator('.st-key-kpi_category_sold_unit_profit [data-testid="stMetricValue"]')).to_have_text('Нет данных')
         page.get_by_role('combobox',name=re.compile(r'Посмотреть категорию$')).click();page.get_by_role('option',name='кафф',exact=True).click()
         page.locator('iframe[title="st_aggrid.AgGrid.agGrid"]').scroll_into_view_if_needed()
         page.screenshot(path=str(ROOT/'windows-categories.png'),full_page=True)
     else:
         expect(page.get_by_role('heading',name='Результат по категориям')).to_be_visible()
         expect(grid.locator('.ag-pinned-left-header [col-id="Заказано, шт."]')).to_be_visible()
+        verify_pinned_scroll(page,['Категория','Заказано, шт.','Продано, шт.'])
         grid.get_by_role('button',name='Открепить: Заказано, шт.',exact=True).click();saved('categories','Заказано, шт.',None)
         page.reload();expect(page.get_by_role('heading',name='Ваша прибыль — на одном экране')).to_be_visible(timeout=90000);choose_december(page)
         expect(grid.locator('.ag-pinned-left-header [col-id="Заказано, шт."]')).to_have_count(0)
@@ -436,7 +475,7 @@ def main():
     assert [tuple(r) for r in db.execute('SELECT * FROM operations ORDER BY id')]==category_operations
     assert [tuple(r) for r in db.execute('SELECT * FROM costs ORDER BY sku,since')]==category_costs
     db.close()
-    print('Bundled categories: prefix groups, unchanged store profit, counts, no-data rows, independent column pin/unpin persistence after refresh, navigation and EXE restart verified.')
+    print('Bundled categories: unchanged store profit, profit per sold unit, multiple stable pins during horizontal scrolling at two widths, manual width and pin/unpin persistence after refresh, navigation and EXE restart verified.')
     print('Bundled product cost correction: December 30 RUB, old November 25 RUB, unchanged operations and archived unit data, restart verified.')
     print('Bundled December API components: revenue, units, profit and service recalculation verified.')
     print('Bundled app: all four screens, DPAPI credential reload, single instance sales plan persistence, buyer-price bands and estimates, archived unit preservation and manual product cost synchronization verified.')

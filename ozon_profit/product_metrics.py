@@ -4,6 +4,12 @@ from .core import money,ZERO,KINDS
 from .marketplace_costs import contribution,percentage
 
 FIELDS=('net','revenue','costs','tax','profit','advertising','marketplace_costs')
+PER_SOLD_NOTE='Чистая прибыль за выбранный период ÷ проданные за этот период штуки. Возвраты и расходы уже учтены в прибыли; из количества проданных возвраты повторно не вычитаются. При отсутствии продаж показатель не определён.'
+
+
+def profit_per_sold(product):
+    if product is None or product['blocked'] or product['sold_quantity']<=0:return None
+    return product['profit']/product['sold_quantity']
 
 
 def summarize(result,allocate_shared=True):
