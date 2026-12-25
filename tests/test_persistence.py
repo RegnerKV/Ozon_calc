@@ -44,7 +44,10 @@ def test_cloud_restore_after_disk_reset_retains_cost_key_and_plan(tmp_path):
     save_pair(db,TEST_PAIR,PASSWORD)
     with db:db.execute('INSERT INTO sales_plans VALUES(1,?)',('{"quantity":50}',))
     assert manager.persist(db)
-    assert TEST_PAIR[1].encode() not in store.data and b'Demo' not in store.data
+    # A short word can occur incidentally in the encoded encrypted envelope.
+    # Check that the actual SQLite payload and credentials aren't stored raw.
+    assert TEST_PAIR[1].encode() not in store.data
+    assert b'SQLite format 3\x00' not in store.data
     assert manager.persist(db) and store.writes==1
     db.close()
     second=tmp_path/'new-machine'/'profit.db'
