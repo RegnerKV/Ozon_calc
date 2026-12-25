@@ -37,6 +37,8 @@ def summarize(result,allocate_shared=True):
                 if field=='profit':products[sku]['allocated']=value
     allocation_complete=not has_shared or bool(allocate_shared and total>0)
     for p in products.values():
+        p['marketplace_known']=not result['stale_api'] and not result['net_mode'] and (not shared['marketplace_costs'] or (allocate_shared and total>0))
+        p['drr_known']=allocate_shared or shared['advertising']==0
         p['marketplace_percent']=percentage(p['marketplace_costs'],p['revenue']) if not result['stale_api'] and not result['net_mode'] and (not shared['marketplace_costs'] or (allocate_shared and total>0)) else None
         p['approximate']=p['estimated'] or bool(allocate_shared and has_shared)
         p['blocked']=p['missing'] or result['stale_api'] or not allocation_complete

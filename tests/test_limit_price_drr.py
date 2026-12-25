@@ -1,3 +1,4 @@
+from ui_harness import result_frame
 import json
 from decimal import Decimal as D
 import pytest
@@ -74,7 +75,7 @@ def test_overview_shows_both_drr_bases(db,tmp_path,monkeypatch,attributed):
     if not attributed:
         assert any('ДРР от предельной цены не определён' in c.value for c in app.caption)
     assert app.selectbox(key='article_dashboard').value=='demo'
-    table=next(d.value for d in app.dataframe if 'Заказано, шт.' in d.value.columns).set_index('Артикул')
+    table=result_frame(app).set_index('Артикул')
     assert table.loc['demo','Заказано, шт.']==5
     assert table.loc['orders-only','Отменено, шт.']==2
     import pandas as pd

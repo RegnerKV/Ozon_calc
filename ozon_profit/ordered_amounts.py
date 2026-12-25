@@ -1,4 +1,4 @@
-"""Buyer-price totals for ordered units, with the owner's explicit 50% fallback."""
+"""Buyer-price totals for ordered units, with explicit tiered coinvest estimates."""
 from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal,ROUND_HALF_UP
@@ -129,7 +129,7 @@ def report(db,start,end):
         for r in db.execute('SELECT sku,payload FROM unit_scenarios ORDER BY updated,id'):plans[r[0]]=json.loads(r[1])
     try:manual=json.loads(get_setting(db,'open_forecast_inputs','{}')).get('products',{})
     except (ValueError,TypeError):manual={}
-    low=high=ZERO;quantity=priced=estimated=0;rows=[]
+    low=high=ZERO;quantity=priced=estimated=0;rows=[];estimates={17:0,50:0}
     for posting,product in lines:
         number=posting['posting_number'];article=product.get('offer_id') or str(product.get('sku') or 'Без артикула');qty=product['quantity'];quantity+=qty
         financial=_financial(posting,product);extra=cache.get((number,str(product.get('sku'))),{})
@@ -141,7 +141,10 @@ def report(db,start,end):
             origin='данные заказа Ozon'
             if seller is None:seller=rub_price(plans.get(article,{}).get('N'),'RUB');origin='сохранённая юнитка'
             if seller is None:seller=rub_price(manual.get(article,{}).get('price'),'RUB');origin='сохранённая предельная цена'
-            if seller is not None:price=(seller*Decimal('.5')).quantize(Decimal('.01'),rounding=ROUND_HALF_UP);source='Оценка: 50% предельной цены ('+origin+')';assumed=True
+            if seller is not None:
+                percent=17 if seller<=300 else 50
+                price=(seller*(1-Decimal(percent)/100)).quantize(Decimal('.01'),rounding=ROUND_HALF_UP)
+                source=f'Оценка: предельная цена − {percent}% соинвеста ('+origin+')';assumed=True
         amount=price*qty if price is not None else None
         bucket=None
         if price is not None:
@@ -149,8 +152,8 @@ def report(db,start,end):
             if price<=300:low+=amount
             else:high+=amount
             priced+=qty
-            if assumed:estimated+=qty
+            if assumed:estimated+=qty;estimates[percent]+=qty
         else:source='Не учтено: нет рублёвой цены покупателя и предельной цены'
         cancelled='Да' if posting.get('status')=='cancelled' else 'Нет' if posting.get('status') else 'Не указан'
         rows.append({'Отправление':number,'Артикул':article,'Количество, шт.':qty,'Цена покупателя / оценка, ₽':price,'Сумма, ₽':amount,'Группа':bucket,'Источник цены':source,'Отменено':cancelled})
-    return dict(low=low,high=high,quantity=quantity,priced=priced,estimated=estimated,rows=rows,notes=list(dict.fromkeys(notes)),complete=complete and not notes and quantity==priced)
+    return dict(total=low+high,low=low,high=high,quantity=quantity,priced=priced,estimated=estimated,estimates=estimates,rows=rows,notes=list(dict.fromkeys(notes)),complete=complete and not notes and quantity==priced)

@@ -1,6 +1,15 @@
 from streamlit.testing.v1 import AppTest
 
 
+def result_frame(app):
+    import json
+    import pandas as pd
+    grid=next(e for e in app.get('component_instance') if e.proto.component_name=='st_aggrid.AgGrid.agGrid')
+    rows=json.loads(grid.proto.json_args)['gridOptions']['rowData']
+    if isinstance(rows,str):rows=json.loads(rows)
+    return pd.DataFrame(rows).drop(columns=['::auto_unique_id::'],errors='ignore')
+
+
 def technical_app(kind='api'):
     module,function=('ozon_profit.api_ui','connection_ui') if kind=='api' else ('ozon_profit.import_ui','native_import')
     return AppTest.from_string(f'''import streamlit as st

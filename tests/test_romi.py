@@ -1,3 +1,4 @@
+from ui_harness import result_frame
 import copy
 from decimal import Decimal as D
 import pytest
@@ -65,7 +66,7 @@ def test_dashboard_table_article_switch_and_period_use_same_romi(tmp_path,monkey
     assert metric('ROMI магазина')=='1000,00 %'
     assert metric('ROMI артикула')=='1166,67 %'
     assert metric('Чистая прибыль · предварительно')=='900,00 ₽'
-    table=next(d.value for d in app.dataframe if 'ROMI, %' in d.value.columns).set_index('Артикул')
+    table=result_frame(app).set_index('Артикул')
     assert table.loc['a','ROMI, %']==pytest.approx(1166.6666667)
     app.selectbox(key='article_dashboard').set_value('b').run()
     assert not app.exception and metric('ROMI артикула')=='666,67 %'

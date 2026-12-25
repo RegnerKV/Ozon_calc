@@ -138,7 +138,7 @@ def test_optional_fbo_enrichment_unblocks_actual_price_and_failure_keeps_finance
     api,session,_=client([]);assert amounts.refresh_prices(db,api)==(0,0) and not session.calls
     db2=database([item('fbo-one',buyer=None,schema='fbo')]);api,_,_=client([Response(status=403)])
     before=fingerprint(db2);assert amounts.refresh_prices(db2,api)==(0,1)
-    assert amounts.report(db2,START,END)['low']==100 and fingerprint(db2)==before
+    assert amounts.report(db2,START,END)['low']==166 and fingerprint(db2)==before
 
 
 def test_wrong_fbo_posting_response_cannot_supply_another_orders_price():
@@ -160,6 +160,26 @@ def test_money_cards_survive_financial_errors_and_show_partial_and_estimated_not
     assert not app.exception
     assert next(m.value for m in app.metric if m.label=='Сумма заказов: до 300 ₽ включительно')=='600,00 ₽'
     assert next(m.value for m in app.metric if m.label=='Сумма заказов: свыше 300 ₽')=='500,00 ₽'
+    assert next(m.value for m in app.metric if m.label=='Общая сумма заказов')=='1 100,00 ₽'
     assert any('Это не все заказы' in w.value for w in app.warning)
-    assert any('50% предельной цены' in w.value for w in app.info)
+    assert any('50% соинвеста' in w.value for w in app.info)
     assert not any('Прогноз прибыли' in m.label for m in app.metric)
+
+
+@pytest.mark.parametrize('seller,expected,rate',[('299.99','248.99',17),('300','249.00',17),('300.01','150.01',50),('600','300.00',50),('600.01','300.01',50)])
+def test_estimate_tier_uses_pre_coinvest_price_rounds_each_unit_and_total_is_sum(seller,expected,rate):
+    db=database([item(buyer=None,seller=seller,qty=3)])
+    before=fingerprint(db);r=amounts.report(db,START,END)
+    assert r['rows'][0]['Цена покупателя / оценка, ₽']==D(expected)
+    assert r['total']==r['low']+r['high']==D(expected)*3
+    assert r['estimates'][rate]==3 and r['estimated']==3 and r['complete']
+    assert f'{rate}% соинвеста' in r['rows'][0]['Источник цены']
+    assert fingerprint(db)==before
+
+
+def test_actual_buyer_prices_win_over_both_estimation_tiers_and_partial_total_is_visible():
+    r=amounts.report(database([item('actual-low',buyer='100',seller=300),item('actual-high',buyer='650',seller=1000),
+                            item('missing-low',buyer=None,seller=300,qty=2),item('foreign-low',buyer='5',currency='BYN',seller=200),
+                            item('missing-high',buyer=None,seller=1400),item('no-price',buyer=None,seller=None,article='not-saved')]),START,END)
+    assert r['low']==764 and r['high']==1350 and r['total']==2114
+    assert r['estimates']=={17:3,50:1} and r['priced']==6 and r['quantity']==7 and not r['complete']

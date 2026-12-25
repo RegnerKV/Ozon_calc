@@ -22,6 +22,7 @@ jobs:
           python -m PyInstaller --noconfirm --clean --onedir --name OzonProfit
           --collect-all streamlit --collect-all plotly --collect-all pandas
           --collect-all openpyxl --collect-all ozon_profit --collect-all truststore
+          --collect-all st_aggrid --copy-metadata streamlit-aggrid
           --copy-metadata streamlit --add-data "app.py;."
           --add-data ".streamlit/config.toml;.streamlit" --add-data "static;static" launcher.py
       - run: python -m playwright install chromium --only-shell
@@ -48,6 +49,7 @@ jobs:
             windows-december.png
             windows-costs.png
             windows-order-amounts.png
+            windows-categories.png
           if-no-files-found: ignore
   release:
     if: startsWith(github.ref, 'refs/tags/')

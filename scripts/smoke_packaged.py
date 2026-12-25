@@ -73,7 +73,7 @@ def seed_order_amounts(db):
 
 
 def verify_order_amounts(page,folder):
-    """Buyer-price bands, 50% fallback, partial totals and unchanged actuals."""
+    """Buyer-price total, tiered estimates, partial totals and unchanged actuals."""
     import json
     from copy import deepcopy
     from ozon_profit import ordered_amounts
@@ -82,6 +82,7 @@ def verify_order_amounts(page,folder):
     page.get_by_role('option',name='Свои даты',exact=True).click()
     expect(page.locator('.st-key-kpi_ordered_amount_low [data-testid="stMetricValue"]')).to_have_text('900,00 ₽',timeout=30000)
     expect(page.locator('.st-key-kpi_ordered_amount_high [data-testid="stMetricValue"]')).to_have_text('0,00 ₽')
+    expect(page.locator('.st-key-kpi_ordered_amount_total [data-testid="stMetricValue"]')).to_have_text('900,00 ₽')
     assert page.get_by_role('heading',name='Если все оставшиеся товары выкупят',exact=True).count()==0
     db=connect(folder/'profit.db')
     before=[tuple(r) for r in db.execute('SELECT * FROM operations ORDER BY id')]
@@ -92,6 +93,7 @@ def verify_order_amounts(page,folder):
         ('amount-boundary',5001,2,'300','600','RUB','fbs'),
         ('amount-above',5002,2,'300.01','600.02','RUB','fbs'),
         ('amount-foreign',5003,2,'20','1400','BYN','fbs'),
+        ('amount-low-estimate',5006,2,None,'300','RUB','fbs'),
         ('amount-fbo',5004,1,None,'2000','RUB','fbo'),
         ('amount-unknown',5005,1,None,None,'RUB','fbs')]:
         p=deepcopy(template);p.update(posting_number=number,schema=scheme)
@@ -106,16 +108,17 @@ def verify_order_amounts(page,folder):
     expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
     sidebar.get_by_text('Обзор',exact=True).click()
     page.get_by_role('combobox',name=re.compile(r'Период$')).click();page.get_by_role('option',name='Свои даты',exact=True).click()
-    expect(page.locator('.st-key-kpi_ordered_amount_low [data-testid="stMetricValue"]')).to_have_text('1 750,00 ₽',timeout=30000)
+    expect(page.locator('.st-key-kpi_ordered_amount_low [data-testid="stMetricValue"]')).to_have_text('2 248,00 ₽',timeout=30000)
     expect(page.locator('.st-key-kpi_ordered_amount_high [data-testid="stMetricValue"]')).to_have_text('2 000,02 ₽')
+    expect(page.locator('.st-key-kpi_ordered_amount_total [data-testid="stMetricValue"]')).to_have_text('4 248,02 ₽')
     expect(page.get_by_text(re.compile('Это не все заказы: показана только собранная сумма'))).to_be_visible()
-    expect(page.get_by_text(re.compile('для 2 шт. использовано 50% предельной цены'))).to_be_visible()
+    expect(page.get_by_text(re.compile('2 шт. — предельная цена минус 17% соинвеста; 2 шт. — предельная цена минус 50% соинвеста'))).to_be_visible()
     expect(page.locator('.st-key-kpi_profit [data-testid="stMetricValue"]')).to_have_text('801,86 ₽')
     expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
     panel=page.get_by_test_id('stExpander').filter(has=page.locator('summary',has_text='Состав суммы заказов и оценочные цены'))
     panel.locator('summary').click();expect(panel.get_by_test_id('stDataFrame')).to_be_visible()
     db=connect(folder/'profit.db');r=ordered_amounts.report(db,'2026-12-01','2026-12-02')
-    assert r['priced']==13 and r['quantity']==14 and r['estimated']==2 and not r['complete']
+    assert r['priced']==15 and r['quantity']==16 and r['estimates']=={17:2,50:2} and not r['complete']
     assert [tuple(x) for x in db.execute('SELECT * FROM operations ORDER BY id')]==before
     assert [tuple(x) for x in db.execute('SELECT * FROM costs ORDER BY sku,since')]==costs
     db.close();page.locator('.st-key-kpi_ordered_amount_low').scroll_into_view_if_needed()
@@ -159,6 +162,52 @@ def choose_december(page,end='31.12.2026'):
         widget.fill(value);widget.press('Enter')
     page.get_by_role('heading',name='Ваша прибыль — на одном экране',exact=True).click()
     expect(page.locator('[data-testid="stApp"][data-test-script-state="notRunning"]')).to_be_visible(timeout=30000)
+
+
+def verify_result_categories(page,folder,reopened=False):
+    import json
+    from ozon_profit.core import get_setting
+    choose_december(page)
+    expect(page.locator('.st-key-kpi_profit [data-testid="stMetricValue"]')).to_have_text('692,00 ₽')
+    grid=page.frame_locator('iframe[title="st_aggrid.AgGrid.agGrid"]')
+    def saved(view,column,pinned):
+        for _ in range(100):
+            db=connect(folder/'profit.db');state=json.loads(get_setting(db,'dashboard_columns_v1:'+view,'[]'));db.close()
+            if any(row['colId']==column and row['pinned']==pinned for row in state):return
+            time.sleep(.1)
+        raise AssertionError('Column state was not saved: '+repr((view,column,pinned,state)))
+    if not reopened:
+        grid.get_by_role('button',name='Закрепить слева: Артикул',exact=True).click()
+        expect(grid.locator('.ag-pinned-left-header [col-id="Артикул"]')).to_be_visible();saved('products','Артикул','left')
+        page.get_by_text('По категориям',exact=True).click()
+        page.get_by_role('combobox',name=re.compile(r'Посмотреть категорию$')).click()
+        page.get_by_role('option',name='кафф',exact=True).click()
+        for key,value in [('ordered','12 шт.'),('sold','5 шт.'),('cancelled','2 шт.'),('returned','1 шт.'),('profit','399,50 ₽'),('costs','150,00 ₽')]:
+            expect(page.locator('.st-key-kpi_category_'+key+' [data-testid="stMetricValue"]')).to_have_text(value)
+        grid.get_by_role('button',name='Закрепить слева: Заказано, шт.',exact=True).click()
+        expect(grid.locator('.ag-pinned-left-header [col-id="Заказано, шт."]')).to_be_visible();saved('categories','Заказано, шт.','left')
+        expect(grid.locator('.ag-pinned-left-cols-container [row-id="0"] [col-id="Заказано, шт."]')).to_have_text('12')
+        page.reload();expect(page.get_by_role('heading',name='Ваша прибыль — на одном экране')).to_be_visible(timeout=90000);choose_december(page)
+        expect(page.get_by_role('heading',name='Результат по категориям')).to_be_visible()
+        expect(grid.locator('.ag-pinned-left-header [col-id="Заказано, шт."]')).to_be_visible()
+        page.get_by_text('По товарам',exact=True).click();expect(grid.locator('.ag-pinned-left-header [col-id="Артикул"]')).to_be_visible()
+        page.get_by_test_id('stSidebar').get_by_text('Товары',exact=True).click()
+        expect(page.get_by_role('heading',name='Товары и себестоимость')).to_be_visible();choose_december(page)
+        expect(grid.locator('.ag-pinned-left-header [col-id="Артикул"]')).to_be_visible()
+        page.get_by_text('По категориям',exact=True).click()
+        page.get_by_role('combobox',name=re.compile(r'Посмотреть категорию$')).click();page.get_by_role('option',name='новинка',exact=True).click()
+        expect(page.locator('.st-key-kpi_category_ordered [data-testid="stMetricValue"]')).to_have_text('2 шт.')
+        expect(page.locator('.st-key-kpi_category_sold [data-testid="stMetricValue"]')).to_have_text('Нет данных')
+        page.get_by_role('combobox',name=re.compile(r'Посмотреть категорию$')).click();page.get_by_role('option',name='кафф',exact=True).click()
+        page.locator('iframe[title="st_aggrid.AgGrid.agGrid"]').scroll_into_view_if_needed()
+        page.screenshot(path=str(ROOT/'windows-categories.png'),full_page=True)
+    else:
+        expect(page.get_by_role('heading',name='Результат по категориям')).to_be_visible()
+        expect(grid.locator('.ag-pinned-left-header [col-id="Заказано, шт."]')).to_be_visible()
+        grid.get_by_role('button',name='Открепить: Заказано, шт.',exact=True).click();saved('categories','Заказано, шт.',None)
+        page.reload();expect(page.get_by_role('heading',name='Ваша прибыль — на одном экране')).to_be_visible(timeout=90000);choose_december(page)
+        expect(grid.locator('.ag-pinned-left-header [col-id="Заказано, шт."]')).to_have_count(0)
+    assert page.get_by_test_id('stException').count()==0
 
 
 def verify_manual_costs(page,folder):
@@ -368,6 +417,26 @@ def main():
             expect(page.locator('.st-key-kpi_profit [data-testid="stMetricValue"]')).to_have_text('264,00 ₽')
             verify_four_sections(page);browser.close()
     finally:stop(process)
+    # Category totals and actual grid events must work in the bundled frontend.
+    from test_category_metrics import seed_categories
+    category_folder=Path(tempfile.mkdtemp(prefix='ozon-categories-'))
+    db=connect(category_folder/'profit.db');seed_categories(db)
+    category_operations=[tuple(r) for r in db.execute('SELECT * FROM operations ORDER BY id')]
+    category_costs=[tuple(r) for r in db.execute('SELECT * FROM costs ORDER BY sku,since')];db.close()
+    category_env=dict(env,OZON_PROFIT_DATA_DIR=str(category_folder))
+    for reopened in (False,True):
+        process,url=launch(exe,category_env)
+        try:
+            with sync_playwright() as p:
+                browser=p.chromium.launch();page=browser.new_page(viewport={'width':1600,'height':1200});page.goto(url)
+                expect(page.get_by_role('heading',name='Ваша прибыль — на одном экране')).to_be_visible(timeout=90000)
+                verify_result_categories(page,category_folder,reopened);browser.close()
+        finally:stop(process)
+    db=connect(category_folder/'profit.db')
+    assert [tuple(r) for r in db.execute('SELECT * FROM operations ORDER BY id')]==category_operations
+    assert [tuple(r) for r in db.execute('SELECT * FROM costs ORDER BY sku,since')]==category_costs
+    db.close()
+    print('Bundled categories: prefix groups, unchanged store profit, counts, no-data rows, independent column pin/unpin persistence after refresh, navigation and EXE restart verified.')
     print('Bundled product cost correction: December 30 RUB, old November 25 RUB, unchanged operations and archived unit data, restart verified.')
     print('Bundled December API components: revenue, units, profit and service recalculation verified.')
     print('Bundled app: all four screens, DPAPI credential reload, single instance sales plan persistence, buyer-price bands and estimates, archived unit preservation and manual product cost synchronization verified.')

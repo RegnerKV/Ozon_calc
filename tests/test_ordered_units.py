@@ -1,3 +1,4 @@
+from ui_harness import result_frame
 import json
 from datetime import date
 from ozon_profit.core import connect
@@ -59,7 +60,7 @@ def test_order_metrics_render_without_financial_sales(tmp_path,monkeypatch):
     assert not app.exception
     assert next(m for m in app.metric if m.label=='Заказано, шт.').value=='3 шт.'
     assert next(m for m in app.metric if m.label=='Отменено, шт.').value=='2 шт.'
-    table=next(d.value for d in app.dataframe if 'Заказано, шт.' in d.value.columns)
+    table=result_frame(app)
     assert list(table.columns[:6])==['Артикул','Изделие','Заказано, шт.','Продано, шт.','Отменено, шт.','Возвраты, шт.']
     assert len(table)==1 and table.iloc[0]['Заказано, шт.']==3
     assert table.iloc[0]['Продано, шт.'] is None
